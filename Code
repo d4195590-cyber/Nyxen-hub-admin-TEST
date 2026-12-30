@@ -1805,7 +1805,6 @@ ScriptsTab:CreateButton("Скрипт на универсальный аим б�
     runOnce("aim", "https://raw.githubusercontent.com/d4195590-cyber/Aim-universal/refs/heads/main/Code%20aim")
 end)
 
--- ================= SILENT AIM + АНТИ-КИК (общий __namecall) =================
 local silentAimEnabled = false
 local silentAimTeamCheck = false
 local silentAimVisibilityCheck = false
@@ -1894,17 +1893,21 @@ local function installNamecallHook()
     local old
     local ok, err = pcall(function()
         old = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
-            if state.antiKick and self == speaker and getnamecallmethod() == "Kick" then
+            local method = getnamecallmethod()
+
+            if state.antiKick and self == speaker and method == "Kick" then
                 return
             end
 
-            if silentAimEnabled and getnamecallmethod() == "Raycast" and not _inOurRaycast then
+            local args = table.pack(...)
+
+            if silentAimEnabled and method == "Raycast" and not _inOurRaycast then
                 local ok2, result = pcall(function()
                     if type(checkcaller) == "function" then
                         local okc, iscall = pcall(checkcaller)
                         if okc and iscall then
                             if type(old) == "function" then
-                                return old(self, ...)
+                                return old(self, table.unpack(args, 1, args.n))
                             end
                             return
                         end
@@ -1913,17 +1916,16 @@ local function installNamecallHook()
                     local target = getSilentAimTarget()
                     if not target then
                         if type(old) == "function" then
-                            return old(self, ...)
+                            return old(self, table.unpack(args, 1, args.n))
                         end
                         return
                     end
 
-                    local args = {...}
                     local origin = args[1]
                     local direction = args[2]
                     if typeof(origin) ~= "Vector3" or typeof(direction) ~= "Vector3" then
                         if type(old) == "function" then
-                            return old(self, ...)
+                            return old(self, table.unpack(args, 1, args.n))
                         end
                         return
                     end
@@ -1933,20 +1935,21 @@ local function installNamecallHook()
                     args[2] = (target.Position - origin).Unit * mag
 
                     if type(old) == "function" then
-                        return old(self, table.unpack(args))
+                        return old(self, table.unpack(args, 1, args.n))
                     end
                 end)
+
                 if ok2 then
                     return result
                 end
                 if type(old) == "function" then
-                    return old(self, ...)
+                    return old(self, table.unpack(args, 1, args.n))
                 end
                 return
             end
 
             if type(old) == "function" then
-                return old(self, ...)
+                return old(self, table.unpack(args, 1, args.n))
             end
         end))
     end)
