@@ -627,66 +627,6 @@ MainTab:CreateToggle("Увеличение хитбоксов игроков", f
     end
 end)
 
-local origKickIndex, origKickNamecall
-local antiKickInstalled = false
-
-local function installAntiKick()
-    if antiKickInstalled then return true end
-    if not hookmetamethod or not newcclosure then
-        return false, "hookmetamethod недоступен"
-    end
-
-    if not origKickIndex then
-        local ok, err = pcall(function()
-            origKickIndex = hookmetamethod(game, "__index", newcclosure(function(self, key)
-                if state.antiKick and self == speaker and key == "Kick" then
-                    return function() end
-                end
-                if origKickIndex then
-                    return origKickIndex(self, key)
-                end
-            end))
-        end)
-        if not ok then
-            return false, tostring(err)
-        end
-    end
-
-    if not origKickNamecall then
-        local ok, err = pcall(function()
-            origKickNamecall = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
-                if state.antiKick and self == speaker and getnamecallmethod() == "Kick" then
-                    return
-                end
-                if origKickNamecall then
-                    return origKickNamecall(self, ...)
-                end
-            end))
-        end)
-        if not ok then
-            return false, tostring(err)
-        end
-    end
-
-    antiKickInstalled = true
-    return true
-end
-
-MainTab:CreateToggle("Анти Кик (только клиентский)", false, function(v)
-    state.antiKick = v
-    if v then
-        local ok, err = installAntiKick()
-        if not ok then
-            state.antiKick = false
-            notify("Анти-Кик", tostring(err), "error")
-        else
-            notify("Анти-Кик", "Включён", "success")
-        end
-    else
-        notify("Анти-Кик", "Выключен", "warn")
-    end
-end)
-
 local invisPart = nil
 local invisMoveSpeed = 16
 local invisActive = false
@@ -1865,10 +1805,7 @@ ScriptsTab:CreateButton("Скрипт на универсальный аим б�
     runOnce("aim", "https://raw.githubusercontent.com/d4195590-cyber/Aim-universal/refs/heads/main/Code%20aim")
 end)
 
--- сайлент
-local origKickIndex = nil
-local origNamecall = nil
-local namecallHookInstalled = false
+-- ================= SILENT AIM + АНТИ-КИК (общий __namecall) =================
 local silentAimEnabled = false
 local silentAimTeamCheck = false
 local silentAimVisibilityCheck = false
@@ -1876,6 +1813,20 @@ local silentAimFOV = 200
 local showFOV = false
 local fovCenter = false
 local _inOurRaycast = false
+
+local origKickIndex = nil
+local origNamecall = nil
+local namecallHookInstalled = false
+
+local fovCircle = nil
+if Drawing then
+    fovCircle = Drawing.new("Circle")
+    fovCircle.Color = Color3.fromRGB(255, 0, 0)
+    fovCircle.Thickness = 2
+    fovCircle.Transparency = 1
+    fovCircle.Filled = false
+    fovCircle.Visible = false
+end
 
 local function getSilentAimTarget()
     local ok, target = pcall(function()
@@ -2039,17 +1990,6 @@ MainTab:CreateToggle("Анти Кик (только клиентский)", fals
         notify("Анти-Кик", "Выключен", "warn")
     end
 end)
-
--- фов и тд
-local fovCircle = nil
-if Drawing then
-    fovCircle = Drawing.new("Circle")
-    fovCircle.Color = Color3.fromRGB(255, 0, 0)
-    fovCircle.Thickness = 2
-    fovCircle.Transparency = 1
-    fovCircle.Filled = false
-    fovCircle.Visible = false
-end
 
 SilentAimTab:CreateToggle("Включить Silent aim", false, function(v)
     silentAimEnabled = v
