@@ -1865,6 +1865,7 @@ ScriptsTab:CreateButton("Скрипт на универсальный аим б�
     runOnce("aim", "https://raw.githubusercontent.com/d4195590-cyber/Aim-universal/refs/heads/main/Code%20aim")
 end)
 
+-- сайлент
 local silentAimEnabled = false
 local silentAimTeamCheck = false
 local silentAimVisibilityCheck = false
@@ -1872,7 +1873,7 @@ local silentAimFOV = 200
 local showFOV = false
 local fovCenter = false
 local silentAimHookInstalled = false
-local silentAimBaseNamecall = nil
+local _inOurRaycast = false
 
 local fovCircle = nil
 if Drawing then
@@ -1885,47 +1886,60 @@ if Drawing then
 end
 
 local function getSilentAimTarget()
-    local cam = workspace.CurrentCamera
-    if not cam then return nil end
-    local center = Vector2.new(cam.ViewportSize.X / 2, cam.ViewportSize.Y / 2)
-    local myTeam = speaker.Team
-    local best, bestDist = nil, silentAimFOV
+    local ok, target = pcall(function()
+        local cam = workspace.CurrentCamera
+        if not cam then return nil end
+        local center = Vector2.new(cam.ViewportSize.X / 2, cam.ViewportSize.Y / 2)
+        local myTeam = speaker.Team
+        local best, bestDist = nil, silentAimFOV
 
-    for _, plr in ipairs(Players:GetPlayers()) do
-        if plr ~= speaker and plr.Character then
-            local head = plr.Character:FindFirstChild("Head")
-            local hum = plr.Character:FindFirstChildOfClass("Humanoid")
-            if head and hum and hum.Health > 0 then
-                local skip = false
-                if silentAimTeamCheck and myTeam and plr.Team == myTeam then
-                    skip = true
-                end
-                if not skip then
-                    local screenPos, onScreen = cam:WorldToViewportPoint(head.Position)
-                    if onScreen and screenPos.Z > 0 then
-                        local dist = (Vector2.new(screenPos.X, screenPos.Y) - center).Magnitude
-                        if dist <= bestDist then
-                            if silentAimVisibilityCheck then
-                                local origin = cam.CFrame.Position
-                                local params = RaycastParams.new()
-                                params.FilterType = Enum.RaycastFilterType.Exclude
-                                params.FilterDescendantsInstances = {speaker.Character}
-                                local res = workspace:Raycast(origin, (head.Position - origin), params)
-                                if res and res.Instance and not res.Instance:IsDescendantOf(plr.Character) then
-                                    skip = true
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if plr ~= speaker then
+                local char = plr.Character
+                if char then
+                    local head = char:FindFirstChild("Head")
+                    local hum = char:FindFirstChildOfClass("Humanoid")
+                    if head and hum and hum.Health > 0 then
+                        local skip = false
+                        if silentAimTeamCheck and myTeam and plr.Team == myTeam then
+                            skip = true
+                        end
+                        if not skip then
+                            local ok2, screenPos, onScreen = pcall(function()
+                                return cam:WorldToViewportPoint(head.Position)
+                            end)
+                            if ok2 and onScreen and screenPos.Z > 0 then
+                                local dist = (Vector2.new(screenPos.X, screenPos.Y) - center).Magnitude
+                                if dist <= bestDist then
+                                    if silentAimVisibilityCheck then
+                                        local origin = cam.CFrame.Position
+                                        local params = RaycastParams.new()
+                                        params.FilterType = Enum.RaycastFilterType.Exclude
+                                        if speaker.Character then
+                                            params.FilterDescendantsInstances = {speaker.Character}
+                                        end
+                                        _inOurRaycast = true
+                                        local res = workspace:Raycast(origin, (head.Position - origin), params)
+                                        _inOurRaycast = false
+                                        if res and res.Instance and not res.Instance:IsDescendantOf(char) then
+                                            skip = true
+                                        end
+                                    end
+                                    if not skip then
+                                        bestDist = dist
+                                        best = head
+                                    end
                                 end
-                            end
-                            if not skip then
-                                bestDist = dist
-                                best = head
                             end
                         end
                     end
                 end
             end
         end
-    end
-    return best
+        return best
+    end)
+    if ok then return target end
+    return nil
 end
 
 local function installSilentAimHook()
@@ -1934,39 +1948,50 @@ local function installSilentAimHook()
         return false, "hookmetamethod недоступен"
     end
 
-    if not origKickNamecall then
-        local ok, orig = pcall(function()
-            return hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
-                return origKickNamecall(self, ...)
-            end))
-        end)
-        if ok and orig then origKickNamecall = orig end
-    end
+    local prev
+    prev = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
+        if not silentAimEnabled then
+            return prev(self, ...)
+        end
+        if getnamecallmethod() ~= "Raycast" then
+            return prev(self, ...)
+        end
+        if _inOurRaycast then
+            return prev(self, ...)
+        end
 
-    local prev = origKickNamecall
-    if not prev then return false, "нет предыдущего __namecall" end
-
-    local ok, err = pcall(function()
-        silentAimBaseNamecall = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
-            if silentAimEnabled and getnamecallmethod() == "Raycast" and not checkcaller() then
-                local args = {...}
-                local origin = args[1]
-                local direction = args[2]
-                if typeof(origin) == "Vector3" and typeof(direction) == "Vector3" then
-                    local target = getSilentAimTarget()
-                    if target then
-                        args[2] = (target.Position - origin).Unit * 1000
-                        return prev(self, table.unpack(args))
-                    end
+        local ok, result = pcall(function()
+            if type(checkcaller) == "function" then
+                local okc, iscall = pcall(checkcaller)
+                if okc and iscall then
+                    return prev(self, ...)
                 end
             end
-            return prev(self, ...)
-        end))
-    end)
 
-    if not ok then
-        return false, tostring(err)
-    end
+            local target = getSilentAimTarget()
+            if not target then
+                return prev(self, ...)
+            end
+
+            local args = {...}
+            local origin = args[1]
+            local direction = args[2]
+            if typeof(origin) ~= "Vector3" or typeof(direction) ~= "Vector3" then
+                return prev(self, ...)
+            end
+
+            local mag = direction.Magnitude
+            if mag < 1 then mag = 1000 end
+            args[2] = (target.Position - origin).Unit * mag
+            return prev(self, table.unpack(args))
+        end)
+
+        if ok then
+            return result
+        else
+            return prev(self, ...)
+        end
+    end))
 
     silentAimHookInstalled = true
     return true
