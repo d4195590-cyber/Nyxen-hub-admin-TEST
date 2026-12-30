@@ -1866,24 +1866,16 @@ ScriptsTab:CreateButton("Скрипт на универсальный аим б�
 end)
 
 -- сайлент
+local origKickIndex = nil
+local origNamecall = nil
+local namecallHookInstalled = false
 local silentAimEnabled = false
 local silentAimTeamCheck = false
 local silentAimVisibilityCheck = false
 local silentAimFOV = 200
 local showFOV = false
 local fovCenter = false
-local silentAimHookInstalled = false
 local _inOurRaycast = false
-
-local fovCircle = nil
-if Drawing then
-    fovCircle = Drawing.new("Circle")
-    fovCircle.Color = Color3.fromRGB(255, 0, 0)
-    fovCircle.Thickness = 2
-    fovCircle.Transparency = 1
-    fovCircle.Filled = false
-    fovCircle.Visible = false
-end
 
 local function getSilentAimTarget()
     local ok, target = pcall(function()
@@ -1942,65 +1934,127 @@ local function getSilentAimTarget()
     return nil
 end
 
-local function installSilentAimHook()
-    if silentAimHookInstalled then return true end
+local function installNamecallHook()
+    if namecallHookInstalled then return true end
     if not hookmetamethod or not newcclosure then
         return false, "hookmetamethod недоступен"
     end
 
-    local prev
-    prev = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
-        if not silentAimEnabled then
-            return prev(self, ...)
-        end
-        if getnamecallmethod() ~= "Raycast" then
-            return prev(self, ...)
-        end
-        if _inOurRaycast then
-            return prev(self, ...)
-        end
+    local old
+    local ok, err = pcall(function()
+        old = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
+            if state.antiKick and self == speaker and getnamecallmethod() == "Kick" then
+                return
+            end
 
-        local ok, result = pcall(function()
-            if type(checkcaller) == "function" then
-                local okc, iscall = pcall(checkcaller)
-                if okc and iscall then
-                    return prev(self, ...)
+            if silentAimEnabled and getnamecallmethod() == "Raycast" and not _inOurRaycast then
+                local ok2, result = pcall(function()
+                    if type(checkcaller) == "function" then
+                        local okc, iscall = pcall(checkcaller)
+                        if okc and iscall then
+                            if type(old) == "function" then
+                                return old(self, ...)
+                            end
+                            return
+                        end
+                    end
+
+                    local target = getSilentAimTarget()
+                    if not target then
+                        if type(old) == "function" then
+                            return old(self, ...)
+                        end
+                        return
+                    end
+
+                    local args = {...}
+                    local origin = args[1]
+                    local direction = args[2]
+                    if typeof(origin) ~= "Vector3" or typeof(direction) ~= "Vector3" then
+                        if type(old) == "function" then
+                            return old(self, ...)
+                        end
+                        return
+                    end
+
+                    local mag = direction.Magnitude
+                    if mag < 1 then mag = 1000 end
+                    args[2] = (target.Position - origin).Unit * mag
+
+                    if type(old) == "function" then
+                        return old(self, table.unpack(args))
+                    end
+                end)
+                if ok2 then
+                    return result
                 end
+                if type(old) == "function" then
+                    return old(self, ...)
+                end
+                return
             end
 
-            local target = getSilentAimTarget()
-            if not target then
-                return prev(self, ...)
+            if type(old) == "function" then
+                return old(self, ...)
             end
+        end))
+    end)
 
-            local args = {...}
-            local origin = args[1]
-            local direction = args[2]
-            if typeof(origin) ~= "Vector3" or typeof(direction) ~= "Vector3" then
-                return prev(self, ...)
-            end
+    if not ok or type(old) ~= "function" then
+        return false, "hook failed: " .. tostring(old or err)
+    end
 
-            local mag = direction.Magnitude
-            if mag < 1 then mag = 1000 end
-            args[2] = (target.Position - origin).Unit * mag
-            return prev(self, table.unpack(args))
-        end)
-
-        if ok then
-            return result
-        else
-            return prev(self, ...)
-        end
-    end))
-
-    silentAimHookInstalled = true
+    origNamecall = old
+    namecallHookInstalled = true
     return true
+end
+
+local function installAntiKick()
+    if not origKickIndex and hookmetamethod and newcclosure then
+        pcall(function()
+            origKickIndex = hookmetamethod(game, "__index", newcclosure(function(self, key)
+                if state.antiKick and self == speaker and key == "Kick" then
+                    return function() end
+                end
+                if type(origKickIndex) == "function" then
+                    return origKickIndex(self, key)
+                end
+            end))
+        end)
+    end
+    return installNamecallHook()
+end
+
+MainTab:CreateToggle("Анти Кик (только клиентский)", false, function(v)
+    state.antiKick = v
+    if v then
+        local ok, err = installAntiKick()
+        if not ok then
+            state.antiKick = false
+            notify("Анти-Кик", tostring(err), "error")
+        else
+            notify("Анти-Кик", "Включён", "success")
+        end
+    else
+        notify("Анти-Кик", "Выключен", "warn")
+    end
+end)
+
+-- фов и тд
+local fovCircle = nil
+if Drawing then
+    fovCircle = Drawing.new("Circle")
+    fovCircle.Color = Color3.fromRGB(255, 0, 0)
+    fovCircle.Thickness = 2
+    fovCircle.Transparency = 1
+    fovCircle.Filled = false
+    fovCircle.Visible = false
 end
 
 SilentAimTab:CreateToggle("Включить Silent aim", false, function(v)
     silentAimEnabled = v
     if v then
-        local ok, err = installSilentAimHook()
+        local ok, err = installNamecallHook()
         if not ok then
             silentAimEnabled = false
             notify("Silent аим", tostring(err), "error")
