@@ -1921,8 +1921,8 @@ local function installNamecallHook()
                         return
                     end
 
-                    local origin = args[1]
-                    local direction = args[2]
+                    local origin = args[2]
+                    local direction = args[3]
                     if typeof(origin) ~= "Vector3" or typeof(direction) ~= "Vector3" then
                         if type(old) == "function" then
                             return old(self, table.unpack(args, 1, args.n))
@@ -1932,7 +1932,7 @@ local function installNamecallHook()
 
                     local mag = direction.Magnitude
                     if mag < 1 then mag = 1000 end
-                    args[2] = (target.Position - origin).Unit * mag
+                    args[3] = (target.Position - origin).Unit * mag
 
                     if type(old) == "function" then
                         return old(self, table.unpack(args, 1, args.n))
@@ -2055,4 +2055,4 @@ RunService.RenderStepped:Connect(function()
     end
 end)
 
-Window:Notify("🎄🎄Nyxen Hub", "Скрипт загружен! v2.0", "success", 4)
+Window:Notify("🎄🎄Nyxen Hub", "Скрипт загружен! v3.0", "success", 4)
