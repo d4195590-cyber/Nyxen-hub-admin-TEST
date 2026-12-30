@@ -1,0 +1,2036 @@
+if not game:IsLoaded() then
+    game.Loaded:Wait()
+end
+
+local ApexUI = loadstring(game:HttpGet("https://pastebin.com/raw/YDjtnjyE"))()
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UIS = game:GetService("UserInputService")
+local Lighting = game:GetService("Lighting")
+local VirtualUser = game:GetService("VirtualUser")
+local Stats = game:GetService("Stats")
+local HttpService = game:GetService("HttpService")
+local TeleportService = game:GetService("TeleportService")
+
+local speaker = Players.LocalPlayer
+
+local conns = {}
+local state = {
+    speed = false, speedV2 = false, noclip = false,
+    fly = false, flyV2 = false, infJump = false,
+    antiFling = false, noSit = false, fps = false,
+    light = false, tpLoop = false, tpPlrLoop = false,
+    airWalk = false, antiAfk = false, autoHold = false,
+    autoTool = false, hitbox = false, antiKick = false,
+    invis = false, lookAt = false, noTouch = false,
+    slowFall = false, antiRagdoll = false, autoJump = false,
+    deathTP = false, antiVoid = false, wallClimb = false,
+    antiTP = false, clickPoint = false,
+}
+
+local _internalTP = false
+local antiTP_lastPos = nil
+local antiTP_lastChar = nil
+local antiTP_restoring = false
+
+local function unbind(key)
+    if conns[key] then
+        conns[key]:Disconnect()
+        conns[key] = nil
+    end
+end
+
+local function bind(key, signal, fn)
+    unbind(key)
+    conns[key] = signal:Connect(fn)
+end
+
+local function getChar() return speaker.Character end
+local function getHum()
+    local c = speaker.Character
+    return c and c:FindFirstChildOfClass("Humanoid")
+end
+local function getHRP()
+    local c = speaker.Character
+    return c and c:FindFirstChild("HumanoidRootPart")
+end
+
+local controlModule
+
+local function loadControlModule()
+    if controlModule then return end
+    local ok, mod = pcall(function()
+        local ps = speaker:FindFirstChild("PlayerScripts")
+        local pm = ps and ps:FindFirstChild("PlayerModule")
+        local cm = pm and pm:FindFirstChild("ControlModule")
+        if not cm then return nil end
+        return require(cm)
+    end)
+    if ok and mod then
+        controlModule = mod
+        return
+    end
+    local ok2, ctrls = pcall(function()
+        local ps = speaker:FindFirstChild("PlayerScripts")
+        local pm = ps and ps:FindFirstChild("PlayerModule")
+        return pm and require(pm):GetControls()
+    end)
+    if ok2 and ctrls then controlModule = ctrls end
+end
+
+task.spawn(function()
+    while not controlModule do
+        loadControlModule()
+        if controlModule then break end
+        task.wait(1)
+    end
+end)
+
+local function getMoveVector()
+    if controlModule then
+        local ok, v = pcall(function() return controlModule:GetMoveVector() end)
+        if ok and typeof(v) == "Vector3" and v.Magnitude > 0.01 then
+            return v
+        end
+    end
+    return Vector3.zero
+end
+
+local function getMoveWorld(flat)
+    local cam = workspace.CurrentCamera
+    local mv = getMoveVector()
+    if cam and mv.Magnitude > 0.01 then
+        if flat then
+            local r = cam.CFrame.RightVector
+            local right = Vector3.new(r.X, 0, r.Z)
+            if right.Magnitude > 0.01 then
+                right = right.Unit
+                local look = Vector3.yAxis:Cross(right)
+                return right * mv.X + look * (-mv.Z)
+            end
+        else
+            return cam.CFrame:VectorToWorldSpace(mv)
+        end
+    end
+
+    local hum = getHum()
+    if hum then
+        local md = hum.MoveDirection
+        if md.Magnitude > 0.01 then
+            if flat or not cam then return Vector3.new(md.X, 0, md.Z) end
+            local cl = cam.CFrame.LookVector
+            local lf = Vector3.new(cl.X, 0, cl.Z)
+            if lf.Magnitude > 0.01 then
+                local f = md:Dot(lf.Unit)
+                return md + Vector3.yAxis * (f * cl.Y / math.max(lf.Magnitude, 0.1))
+            end
+            return md
+        end
+    end
+    return Vector3.zero
+end
+
+local function findPlayer(query)
+    query = (query or ""):lower():match("^%s*(.-)%s*$")
+    if query == "" then return nil end
+    local partial
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= speaker then
+            local n, d = plr.Name:lower(), plr.DisplayName:lower()
+            if n == query or d == query then return plr end
+            if not partial and (n:find(query, 1, true) or d:find(query, 1, true)) then
+                partial = plr
+            end
+        end
+    end
+    return partial
+end
+
+local function nocollide(model, store)
+    for _, p in ipairs(model:GetDescendants()) do
+        if p:IsA("BasePart") and p.CanCollide then
+            store[p] = true
+            p.CanCollide = false
+        end
+    end
+end
+
+local function restoreCollide(store)
+    for p in pairs(store) do
+        if p.Parent then p.CanCollide = true end
+    end
+    table.clear(store)
+end
+
+local Window = ApexUI:CreateWindow({ Title = "Apex Hub" })
+local function notify(t, m, ty) Window:Notify(t, m, ty or "info", 3) end
+
+local StatsTab = Window:CreateTab("Статистика")
+local MainTab = Window:CreateTab("Main")
+local EspTab = Window:CreateTab("ESP")
+local LightTab = Window:CreateTab("Освещение")
+local TpTab = Window:CreateTab("Телепорт")
+local HelpTab = Window:CreateTab("Помощь")
+local ScriptsTab = Window:CreateTab("Скрипты")
+local SilentAimTab = Window:CreateTab("Silent аим")
+
+local pingLabel = StatsTab:CreateLabel("Пинг: ...")
+local fpsLabel = StatsTab:CreateLabel("FPS: ...")
+local playersCountLabel = StatsTab:CreateLabel("Игроков на сервере: ...")
+
+local gameName = "Unknown"
+pcall(function()
+    gameName = game:GetService("MarketplaceService"):GetProductInfo(game.PlaceId).Name
+end)
+StatsTab:CreateLabel("Игра: " .. gameName)
+
+StatsTab:CreateButton("Скопировать имя игры", function()
+    if setclipboard then
+        pcall(function() setclipboard(gameName) end)
+        notify("Статистика", "Имя игры скопировано", "success")
+    else
+        notify("Статистика", "setclipboard недоступен", "error")
+    end
+end)
+
+local frames = 0
+RunService.RenderStepped:Connect(function() frames += 1 end)
+
+task.spawn(function()
+    local last = os.clock()
+    while true do
+        task.wait(1)
+        local now = os.clock()
+        local fps = frames / (now - last)
+        frames, last = 0, now
+        fpsLabel:SetText("FPS: " .. math.floor(fps + 0.5))
+
+        local ping = speaker:GetNetworkPing() * 1000
+        pingLabel:SetText("Пинг: " .. math.floor(ping + 0.5) .. " мс")
+
+        playersCountLabel:SetText("Игроков на сервере: " .. #Players:GetPlayers())
+    end
+end)
+
+local setSpeed, setSpeedV2, setFly, setFlyV2
+local speedToggle, speedV2Toggle, flyToggle, flyV2Toggle
+local speedInput
+local speedValue = 50
+local speedWSOld = 16
+
+local FLY_SPEED = 5
+local FLY_MULT = 10
+
+local function readSpeedInput()
+    local n = speedInput and tonumber(speedInput:GetValue())
+    if n then speedValue = n end
+end
+
+setSpeed = function(on)
+    if state.speed == on then return end
+    state.speed = on
+    if on then
+        if state.speedV2 then
+            setSpeedV2(false)
+            speedV2Toggle:SetValue(false)
+        end
+        readSpeedInput()
+        local hum = getHum()
+        speedWSOld = hum and hum.WalkSpeed or 16
+        bind("speed", RunService.Heartbeat, function()
+            local h = getHum()
+            if h and h.WalkSpeed ~= speedValue then
+                h.WalkSpeed = speedValue
+            end
+        end)
+    else
+        unbind("speed")
+        local h = getHum()
+        if h then h.WalkSpeed = speedWSOld end
+    end
+end
+
+speedToggle = MainTab:CreateToggle("Спидхак", false, function(v) setSpeed(v) end)
+
+speedInput = MainTab:CreateInput("Скорость (по умолчанию 50)...", function(text)
+    local n = tonumber(text)
+    if n then
+        speedValue = n
+    else
+        notify("Скорость", "Введи число", "warn")
+    end
+end)
+
+local function stepSpeedV2()
+    local hrp = getHRP()
+    if not hrp then return end
+    local dir = getMoveWorld(true)
+    if dir.Magnitude < 0.01 then return end
+    dir = dir.Unit * speedValue
+    local vel = hrp.AssemblyLinearVelocity
+    hrp.AssemblyLinearVelocity = Vector3.new(dir.X, vel.Y, dir.Z)
+end
+
+setSpeedV2 = function(on)
+    if state.speedV2 == on then return end
+    state.speedV2 = on
+    if on then
+        if state.speed then
+            setSpeed(false)
+            speedToggle:SetValue(false)
+        end
+        readSpeedInput()
+        loadControlModule()
+        if not controlModule then
+            notify("Спидхак V2", "ControlModule не найден, использую Humanoid.MoveDirection", "warn")
+        end
+        bind("speedV2", RunService.Heartbeat, stepSpeedV2)
+        bind("speedV2b", RunService.Stepped, stepSpeedV2)
+    else
+        unbind("speedV2")
+        unbind("speedV2b")
+    end
+end
+
+speedV2Toggle = MainTab:CreateToggle("Спидхак V2", false, function(v) setSpeedV2(v) end)
+
+local noclipStore = setmetatable({}, { __mode = "k" })
+MainTab:CreateToggle("Noclip", false, function(v)
+    state.noclip = v
+    if v then
+        bind("noclip", RunService.Stepped, function()
+            local c = getChar()
+            if c then nocollide(c, noclipStore) end
+        end)
+    else
+        unbind("noclip")
+        restoreCollide(noclipStore)
+    end
+end)
+
+local flyUp, flyDown = false, false
+local flyGui
+
+local function getVertical()
+    local v = 0
+    if not UIS:GetFocusedTextBox() then
+        if UIS:IsKeyDown(Enum.KeyCode.Space) then v += 1 end
+        if UIS:IsKeyDown(Enum.KeyCode.LeftShift) or UIS:IsKeyDown(Enum.KeyCode.LeftControl) then
+            v -= 1
+        end
+    end
+    if flyUp then v += 1 end
+    if flyDown then v -= 1 end
+    return v
+end
+
+local function showFlyButtons(show)
+    if flyGui then
+        flyGui:Destroy()
+        flyGui = nil
+    end
+    flyUp, flyDown = false, false
+    if not show or not UIS.TouchEnabled then return end
+
+    local gui = Instance.new("ScreenGui")
+    gui.Name = "ApexFlyButtons"
+    gui.ResetOnSpawn = false
+    gui.DisplayOrder = 1000
+
+    local function mk(text, yOffset, setter)
+        local b = Instance.new("TextButton")
+        b.Size = UDim2.fromOffset(64, 64)
+        b.Position = UDim2.new(1, -90, 0.5, yOffset)
+        b.BackgroundColor3 = Color3.fromRGB(25, 25, 25)
+        b.BackgroundTransparency = 0.25
+        b.TextColor3 = Color3.new(1, 1, 1)
+        b.TextSize = 30
+        b.Font = Enum.Font.GothamBold
+        b.Text = text
+        b.AutoButtonColor = true
+        local corner = Instance.new("UICorner")
+        corner.CornerRadius = UDim.new(0, 12)
+        corner.Parent = b
+        b.InputBegan:Connect(function(i)
+            if i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 then
+                setter(true)
+            end
+        end)
+        b.InputEnded:Connect(function(i)
+            if i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 then
+                setter(false)
+            end
+        end)
+        b.Parent = gui
+    end
+    mk("▲", -76, function(s) flyUp = s end)
+    mk("▼", 12, function(s) flyDown = s end)
+
+    pcall(function()
+        gui.Parent = (gethui and gethui()) or game:GetService("CoreGui")
+    end)
+    if not gui.Parent then
+        gui.Parent = speaker:WaitForChild("PlayerGui")
+    end
+    flyGui = gui
+end
+
+local function cleanupFly()
+    showFlyButtons(false)
+    local hrp = getHRP()
+    if hrp then
+        local bv = hrp:FindFirstChild("ApexFlyBV")
+        if bv then bv:Destroy() end
+        hrp.AssemblyLinearVelocity = Vector3.zero
+    end
+    local hum = getHum()
+    if hum then hum.PlatformStand = false end
+end
+
+local function getFlyDirV1()
+    local cam = workspace.CurrentCamera
+    if not cam then return Vector3.zero end
+    local dir = Vector3.zero
+    if not UIS:GetFocusedTextBox() then
+        local cf = cam.CFrame
+        if UIS:IsKeyDown(Enum.KeyCode.W) then dir += cf.LookVector end
+        if UIS:IsKeyDown(Enum.KeyCode.S) then dir -= cf.LookVector end
+        if UIS:IsKeyDown(Enum.KeyCode.D) then dir += cf.RightVector end
+        if UIS:IsKeyDown(Enum.KeyCode.A) then dir -= cf.RightVector end
+    end
+    if dir.Magnitude < 0.01 then
+        dir = getMoveWorld(false)
+    end
+    return dir + Vector3.yAxis * getVertical()
+end
+
+setFly = function(on)
+    if state.fly == on then return end
+    state.fly = on
+    if on then
+        if state.flyV2 then
+            setFlyV2(false)
+            flyV2Toggle:SetValue(false)
+        end
+        loadControlModule()
+        showFlyButtons(true)
+        bind("fly", RunService.Heartbeat, function(dt)
+            local hrp, hum = getHRP(), getHum()
+            if not hrp or not hum then return end
+            hum.PlatformStand = true
+            hrp.AssemblyLinearVelocity = Vector3.zero
+            hrp.AssemblyAngularVelocity = Vector3.zero
+            local dir = getFlyDirV1()
+            if dir.Magnitude > 0.01 then
+                hrp.CFrame = hrp.CFrame + dir.Unit * (FLY_SPEED * FLY_MULT * dt)
+            end
+        end)
+    else
+        unbind("fly")
+        cleanupFly()
+    end
+end
+
+flyToggle = MainTab:CreateToggle("Fly", false, function(v) setFly(v) end)
+
+local function stepFlyV2()
+    local hrp, hum = getHRP(), getHum()
+    if not hrp or not hum then return end
+    hum.PlatformStand = true
+    local dir = getMoveWorld(false) + Vector3.yAxis * getVertical()
+    hrp.AssemblyLinearVelocity = dir.Magnitude > 0.01 and dir.Unit * (FLY_SPEED * FLY_MULT) or Vector3.zero
+end
+
+setFlyV2 = function(on)
+    if state.flyV2 == on then return end
+    state.flyV2 = on
+    if on then
+        if state.fly then
+            setFly(false)
+            flyToggle:SetValue(false)
+        end
+        loadControlModule()
+        if not controlModule then
+            notify("Fly V2", "ControlModule не найден, использую Humanoid.MoveDirection", "warn")
+        end
+        showFlyButtons(true)
+        bind("flyV2", RunService.Heartbeat, stepFlyV2)
+        bind("flyV2b", RunService.Stepped, stepFlyV2)
+    else
+        unbind("flyV2")
+        unbind("flyV2b")
+        cleanupFly()
+    end
+end
+
+flyV2Toggle = MainTab:CreateToggle("Fly V2(более скрытный от детекта)", false, function(v) setFlyV2(v) end)
+
+MainTab:CreateInput("Ввод скорости полёта (по умолчанию 5)...", function(text)
+    local n = tonumber(text)
+    if n and n > 0 then
+        FLY_SPEED = n
+        notify("Скорость полёта", "Установлена: " .. n, "success")
+    else
+        notify("Скорость полёта", "Введи число больше 0", "warn")
+    end
+end)
+
+MainTab:CreateToggle("Бесконечный прыжок", false, function(v)
+    state.infJump = v
+    if v then
+        bind("infJump", UIS.JumpRequest, function()
+            local h = getHum()
+            if h then h:ChangeState(Enum.HumanoidStateType.Jumping) end
+        end)
+    else
+        unbind("infJump")
+    end
+end)
+
+local flingStore = setmetatable({}, { __mode = "k" })
+MainTab:CreateToggle("Анти Флинг", false, function(v)
+    state.antiFling = v
+    if v then
+        bind("antiFling", RunService.Stepped, function()
+            for _, plr in ipairs(Players:GetPlayers()) do
+                if plr ~= speaker and plr.Character then
+                    nocollide(plr.Character, flingStore)
+                end
+            end
+        end)
+    else
+        unbind("antiFling")
+        restoreCollide(flingStore)
+    end
+end)
+
+MainTab:CreateToggle("Отключить возможность сидеть", false, function(v)
+    state.noSit = v
+    if v then
+        local function kill(h)
+            if h:GetStateEnabled(Enum.HumanoidStateType.Seated) then
+                h:SetStateEnabled(Enum.HumanoidStateType.Seated, false)
+            end
+            if h.SeatPart then
+                local w = h.SeatPart:FindFirstChild("SeatWeld")
+                if w then w:Destroy() end
+            end
+            if h.Sit then h.Sit = false end
+            if h:GetState() == Enum.HumanoidStateType.Seated then
+                h:ChangeState(Enum.HumanoidStateType.GettingUp)
+            end
+        end
+        bind("noSit", RunService.Heartbeat, function()
+            local h = getHum()
+            if h then kill(h) end
+        end)
+        bind("noSit2", RunService.Stepped, function()
+            local h = getHum()
+            if h and h.Sit then h.Sit = false end
+        end)
+    else
+        unbind("noSit")
+        unbind("noSit2")
+        local h = getHum()
+        if h then h:SetStateEnabled(Enum.HumanoidStateType.Seated, true) end
+    end
+end)
+
+MainTab:CreateToggle("Активировать экипированный тул", false, function(v)
+    state.autoTool = v
+    if v then
+        bind("autoTool", RunService.Heartbeat, function()
+            if not state.autoTool then return end
+            local char = getChar()
+            if not char then return end
+            local tool = char:FindFirstChildOfClass("Tool")
+            if tool then
+                pcall(function() tool:Activate() end)
+            end
+        end)
+    else
+        unbind("autoTool")
+    end
+end)
+
+local hitboxSize = 5
+local hitboxOriginal = setmetatable({}, { __mode = "k" })
+local hitboxBoundPlayers = setmetatable({}, { __mode = "k" })
+
+local function applyHitbox(plr)
+    if plr == speaker then return end
+    local char = plr.Character
+    if not char then return end
+    local hrp = char:FindFirstChild("HumanoidRootPart")
+    if not hrp then return end
+    if not hitboxOriginal[hrp] then
+        hitboxOriginal[hrp] = hrp.Size
+    end
+    hrp.Size = Vector3.new(hitboxSize, hitboxSize, hitboxSize)
+end
+
+local function resetHitbox(plr)
+    local char = plr.Character
+    if not char then return end
+    local hrp = char:FindFirstChild("HumanoidRootPart")
+    if not hrp then return end
+    if hitboxOriginal[hrp] then
+        hrp.Size = hitboxOriginal[hrp]
+        hitboxOriginal[hrp] = nil
+    end
+end
+
+local function bindPlayerHitbox(plr)
+    if plr == speaker then return end
+    applyHitbox(plr)
+    if hitboxBoundPlayers[plr] then return end
+    hitboxBoundPlayers[plr] = true
+    plr.CharacterAdded:Connect(function()
+        task.wait(0.5)
+        if state.hitbox then applyHitbox(plr) end
+    end)
+end
+
+MainTab:CreateInput("Размер хитбокса (по умолчанию 5)...", function(text)
+    local n = tonumber(text)
+    if n and n > 0 then
+        hitboxSize = n
+        if state.hitbox then
+            for _, plr in ipairs(Players:GetPlayers()) do
+                if plr ~= speaker then
+                    local hrp = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+                    if hrp then
+                        hrp.Size = Vector3.new(hitboxSize, hitboxSize, hitboxSize)
+                    end
+                end
+            end
+        end
+    end
+end)
+
+MainTab:CreateToggle("Увеличение хитбоксов игроков", false, function(v)
+    state.hitbox = v
+    if v then
+        for _, plr in ipairs(Players:GetPlayers()) do
+            bindPlayerHitbox(plr)
+        end
+        bind("hitboxJoin", Players.PlayerAdded, function(plr)
+            if state.hitbox then bindPlayerHitbox(plr) end
+        end)
+    else
+        unbind("hitboxJoin")
+        for _, plr in ipairs(Players:GetPlayers()) do
+            resetHitbox(plr)
+        end
+        table.clear(hitboxOriginal)
+    end
+end)
+
+local origKickIndex, origKickNamecall
+local antiKickInstalled = false
+
+local function installAntiKick()
+    if antiKickInstalled then return true end
+    if not hookmetamethod or not newcclosure then
+        return false, "hookmetamethod недоступен"
+    end
+
+    if not origKickIndex then
+        local ok, err = pcall(function()
+            origKickIndex = hookmetamethod(game, "__index", newcclosure(function(self, key)
+                if state.antiKick and self == speaker and key == "Kick" then
+                    return function() end
+                end
+                if origKickIndex then
+                    return origKickIndex(self, key)
+                end
+            end))
+        end)
+        if not ok then
+            return false, tostring(err)
+        end
+    end
+
+    if not origKickNamecall then
+        local ok, err = pcall(function()
+            origKickNamecall = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
+                if state.antiKick and self == speaker and getnamecallmethod() == "Kick" then
+                    return
+                end
+                if origKickNamecall then
+                    return origKickNamecall(self, ...)
+                end
+            end))
+        end)
+        if not ok then
+            return false, tostring(err)
+        end
+    end
+
+    antiKickInstalled = true
+    return true
+end
+
+MainTab:CreateToggle("Анти Кик (только клиентский)", false, function(v)
+    state.antiKick = v
+    if v then
+        local ok, err = installAntiKick()
+        if not ok then
+            state.antiKick = false
+            notify("Анти-Кик", tostring(err), "error")
+        else
+            notify("Анти-Кик", "Включён", "success")
+        end
+    else
+        notify("Анти-Кик", "Выключен", "warn")
+    end
+end)
+
+local invisPart = nil
+local invisMoveSpeed = 16
+local invisActive = false
+
+local function invisEnable()
+    local hrp = getHRP()
+    local char = getChar()
+    if not hrp or not char then
+        notify("Невидимость", "Нет персонажа", "warn")
+        return false
+    end
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if not hum then
+        notify("Невидимость", "Нет Humanoid", "warn")
+        return false
+    end
+
+    invisMoveSpeed = hum.WalkSpeed
+    if invisMoveSpeed <= 0 then invisMoveSpeed = 16 end
+
+    if invisPart then invisPart:Destroy(); invisPart = nil end
+    invisPart = Instance.new("Part")
+    invisPart.Name = "ApexInvisPart"
+    invisPart.Size = Vector3.new(1, 1, 1)
+    invisPart.Transparency = 1
+    invisPart.CanCollide = false
+    invisPart.Anchored = true
+    invisPart.CanQuery = false
+    invisPart.CanTouch = false
+    invisPart.Position = hrp.Position
+    invisPart.Parent = workspace
+
+    local cam = workspace.CurrentCamera
+    if cam then
+        cam.CameraSubject = invisPart
+    end
+
+    _internalTP = true
+    hrp.Anchored = true
+    hrp.CFrame = CFrame.new(hrp.Position.X, hrp.Position.Y - 28, hrp.Position.Z)
+    hrp.AssemblyLinearVelocity = Vector3.zero
+    hrp.AssemblyAngularVelocity = Vector3.zero
+    _internalTP = false
+
+    invisActive = true
+
+    bind("invisMove", RunService.Heartbeat, function(dt)
+        if not invisActive or not invisPart then return end
+        local char2 = getChar()
+        local hum2 = char2 and char2:FindFirstChildOfClass("Humanoid")
+        if not hum2 then return end
+
+        local hrp2 = char2:FindFirstChild("HumanoidRootPart")
+        if hrp2 and not hrp2.Anchored then
+            hrp2.Anchored = true
+        end
+
+        local mv = getMoveWorld(false)
+        if mv.Magnitude > 0.01 then
+            local speed = hum2.WalkSpeed
+            if speed <= 0 then speed = invisMoveSpeed end
+            invisPart.Position = invisPart.Position + mv.Unit * speed * dt
+        end
+    end)
+
+    return true
+end
+
+local function invisDisable()
+    unbind("invisMove")
+    if invisPart then
+        local hrp = getHRP()
+        if hrp then
+            _internalTP = true
+            hrp.Anchored = false
+            hrp.CFrame = CFrame.new(invisPart.Position)
+            hrp.AssemblyLinearVelocity = Vector3.zero
+            hrp.AssemblyAngularVelocity = Vector3.zero
+            if antiTP_lastPos ~= nil then antiTP_lastPos = hrp.Position end
+            _internalTP = false
+        end
+        invisPart:Destroy()
+        invisPart = nil
+    end
+    local cam = workspace.CurrentCamera
+    local hum = getHum()
+    if cam and hum then cam.CameraSubject = hum end
+    invisActive = false
+end
+
+MainTab:CreateToggle("Невидимость", false, function(v)
+    state.invis = v
+    if v then
+        local ok = invisEnable()
+        if not ok then
+            state.invis = false
+        end
+    else
+        invisDisable()
+    end
+end)
+
+speaker.CharacterAdded:Connect(function()
+    if state.invis then
+        invisDisable()
+        state.invis = false
+    end
+end)
+
+local fpsStore = {}
+local fpsToken = 0
+local oldQuality
+
+local function fset(inst, prop, val)
+    local ok, old = pcall(function() return inst[prop] end)
+    if not ok or old == val then return end
+    local ok2 = pcall(function() inst[prop] = val end)
+    if ok2 then table.insert(fpsStore, { inst, prop, old }) end
+end
+
+local FX_CLASSES = { "ParticleEmitter", "Trail", "Beam", "Smoke", "Fire", "Sparkles", "Clouds" }
+
+local function fpsApply(inst)
+    if inst:IsA("Terrain") then
+        fset(inst, "WaterWaveSize", 0)
+        fset(inst, "WaterWaveSpeed", 0)
+        fset(inst, "WaterReflectance", 0)
+        fset(inst, "Decoration", false)
+        return
+    end
+    if inst:IsA("BasePart") then
+        fset(inst, "CastShadow", false)
+        fset(inst, "Reflectance", 0)
+        fset(inst, "Material", Enum.Material.Plastic)
+        if inst:IsA("MeshPart") then
+            fset(inst, "RenderFidelity", Enum.RenderFidelity.Performance)
+        end
+        return
+    end
+    for _, c in ipairs(FX_CLASSES) do
+        if inst:IsA(c) then
+            fset(inst, "Enabled", false)
+            return
+        end
+    end
+    if inst:IsA("PostEffect") then
+        fset(inst, "Enabled", false)
+    elseif inst:IsA("Atmosphere") then
+        fset(inst, "Density", 0)
+        fset(inst, "Haze", 0)
+    end
+end
+
+local function fpsScan(root, token)
+    local n = 0
+    for _, d in ipairs(root:GetDescendants()) do
+        if not state.fps or fpsToken ~= token then return end
+        fpsApply(d)
+        n += 1
+        if n % 400 == 0 then task.wait() end
+    end
+end
+
+MainTab:CreateToggle("Буст ФПС", false, function(v)
+    state.fps = v
+    fpsToken += 1
+    local token = fpsToken
+    if v then
+        fset(Lighting, "GlobalShadows", false)
+        fset(Lighting, "ShadowSoftness", 0)
+        pcall(function()
+            oldQuality = settings().Rendering.QualityLevel
+            settings().Rendering.QualityLevel = Enum.QualityLevel.Level01
+        end)
+        bind("fpsAdded", workspace.DescendantAdded, function(d)
+            if state.fps then fpsApply(d) end
+        end)
+        task.spawn(function()
+            fpsScan(workspace, token)
+            fpsScan(Lighting, token)
+        end)
+    else
+        unbind("fpsAdded")
+        for i = #fpsStore, 1, -1 do
+            local e = fpsStore[i]
+            pcall(function() e[1][e[2]] = e[3] end)
+        end
+        table.clear(fpsStore)
+        if oldQuality then
+            pcall(function() settings().Rendering.QualityLevel = oldQuality end)
+            oldQuality = nil
+        end
+    end
+end)
+
+local espOn, teamCheck, hlOn = false, false, false
+local hlName = ""
+local espGuis = {}
+local hlObj
+
+local function removeEsp(plr)
+    if espGuis[plr] then
+        espGuis[plr].gui:Destroy()
+        espGuis[plr] = nil
+    end
+end
+
+local function createEsp(plr, head)
+    local gui = Instance.new("BillboardGui")
+    gui.Name = "ApexESP"
+    gui.Adornee = head
+    gui.AlwaysOnTop = true
+    gui.Size = UDim2.fromOffset(180, 60)
+    gui.StudsOffset = Vector3.new(0, 3, 0)
+
+    local lbl = Instance.new("TextLabel")
+    lbl.BackgroundTransparency = 1
+    lbl.Size = UDim2.fromScale(1, 1)
+    lbl.TextColor3 = Color3.new(1, 1, 1)
+    lbl.TextStrokeTransparency = 0
+    lbl.TextSize = 14
+    lbl.Font = Enum.Font.GothamBold
+    lbl.Text = ""
+    lbl.Parent = gui
+
+    gui.Parent = head
+    espGuis[plr] = { gui = gui, label = lbl }
+end
+
+local function updateEsp()
+    local myHRP = getHRP()
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= speaker then
+            local char = plr.Character
+            local head = char and char:FindFirstChild("Head")
+            local hum = char and char:FindFirstChildOfClass("Humanoid")
+            local thrp = char and char:FindFirstChild("HumanoidRootPart")
+            local show = espOn and head and hum and thrp
+
+            if show and teamCheck and speaker.Team ~= nil and plr.Team == speaker.Team then
+                show = false
+            end
+
+            if show then
+                local e = espGuis[plr]
+                if not e or e.gui.Parent ~= head then
+                    removeEsp(plr)
+                    createEsp(plr, head)
+                    e = espGuis[plr]
+                end
+                local dist = myHRP and math.floor((myHRP.Position - thrp.Position).Magnitude) or 0
+                e.label.Text = string.format("%s\nHP: %d/%d\n%d studs",
+                    plr.Name, math.floor(hum.Health), math.floor(hum.MaxHealth), dist)
+            else
+                removeEsp(plr)
+            end
+        end
+    end
+end
+
+local function updateHighlight()
+    local target = (hlOn and hlName ~= "") and findPlayer(hlName) or nil
+    local char = target and target.Character
+    if char then
+        if not hlObj or hlObj.Parent ~= char then
+            if hlObj then hlObj:Destroy() end
+            hlObj = Instance.new("Highlight")
+            hlObj.Name = "ApexHighlight"
+            hlObj.FillColor = Color3.fromRGB(255, 60, 60)
+            hlObj.OutlineColor = Color3.new(1, 1, 1)
+            hlObj.FillTransparency = 0.5
+            hlObj.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+            hlObj.Adornee = char
+            hlObj.Parent = char
+        end
+    elseif hlObj then
+        hlObj:Destroy()
+        hlObj = nil
+    end
+end
+
+Players.PlayerRemoving:Connect(removeEsp)
+
+task.spawn(function()
+    while true do
+        pcall(updateEsp)
+        pcall(updateHighlight)
+        task.wait(0.1)
+    end
+end)
+
+EspTab:CreateToggle("Включить ESP", false, function(v) espOn = v end)
+EspTab:CreateToggle("Проверка команды", false, function(v) teamCheck = v end)
+EspTab:CreateToggle("Подсвечивать выбранного игрока", false, function(v) hlOn = v end)
+EspTab:CreateInput("Ник игрока (часть ника)...", function(text) hlName = text or "" end)
+
+local lightStore = {}
+local lightToken = 0
+
+local function lset(inst, prop, val)
+    local key = inst
+    lightStore[key] = lightStore[key] or {}
+    if lightStore[key][prop] == nil then
+        local ok, old = pcall(function() return inst[prop] end)
+        if ok then lightStore[key][prop] = old end
+    end
+    pcall(function() inst[prop] = val end)
+end
+
+local function applyLight()
+    lset(Lighting, "Brightness", 2)
+    lset(Lighting, "ClockTime", 14)
+    lset(Lighting, "GlobalShadows", false)
+    lset(Lighting, "FogEnd", 9e9)
+    lset(Lighting, "FogStart", 9e9)
+    lset(Lighting, "Ambient", Color3.new(1, 1, 1))
+    lset(Lighting, "OutdoorAmbient", Color3.new(1, 1, 1))
+    lset(Lighting, "ExposureCompensation", 0)
+    for _, c in ipairs(Lighting:GetChildren()) do
+        if c:IsA("Atmosphere") then
+            lset(c, "Density", 0)
+            lset(c, "Haze", 0)
+        end
+    end
+end
+
+LightTab:CreateToggle("Осветить карту", false, function(v)
+    state.light = v
+    lightToken += 1
+    local token = lightToken
+    if v then
+        task.spawn(function()
+            while state.light and lightToken == token do
+                applyLight()
+                task.wait(0.5)
+            end
+        end)
+    else
+        for inst, props in pairs(lightStore) do
+            for prop, old in pairs(props) do
+                pcall(function() inst[prop] = old end)
+            end
+        end
+        table.clear(lightStore)
+    end
+end)
+
+local savedCF
+local tpPlayerName = ""
+local TP_TOOL_NAME = "TP Tool"
+
+local function doInternalTP(hrp, cf)
+    _internalTP = true
+    hrp.CFrame = cf
+    if antiTP_lastPos ~= nil then
+        antiTP_lastPos = hrp.Position
+    end
+    _internalTP = false
+end
+
+local function tpToPoint(silent)
+    local hrp = getHRP()
+    if not hrp then return end
+    if not savedCF then
+        if not silent then notify("Телепорт", "Сначала поставь точку", "warn") end
+        return
+    end
+    doInternalTP(hrp, savedCF)
+end
+
+local function tpToPlayer(silent)
+    local hrp = getHRP()
+    if not hrp then return end
+    local target = findPlayer(tpPlayerName)
+    local thrp = target and target.Character and target.Character:FindFirstChild("HumanoidRootPart")
+    if not thrp then
+        if not silent then notify("Телепорт", "Игрок не найден", "error") end
+        return
+    end
+    doInternalTP(hrp, thrp.CFrame)
+end
+
+TpTab:CreateButton("Поставить точку ТП", function()
+    local hrp = getHRP()
+    if hrp then
+        savedCF = hrp.CFrame
+        notify("Телепорт", "Точка сохранена", "success")
+    end
+end)
+
+TpTab:CreateButton("ТП к точке", function() tpToPoint(false) end)
+
+local tpLoopToken = 0
+TpTab:CreateToggle("Loop ТП к точке", false, function(v)
+    state.tpLoop = v
+    tpLoopToken += 1
+    local token = tpLoopToken
+    if v then
+        task.spawn(function()
+            while state.tpLoop and tpLoopToken == token do
+                tpToPoint(true)
+                task.wait(1)
+            end
+        end)
+    end
+end)
+
+TpTab:CreateButton("Тул для ТП", function()
+    local bp = speaker:FindFirstChildOfClass("Backpack")
+    local char = getChar()
+    if (bp and bp:FindFirstChild(TP_TOOL_NAME)) or (char and char:FindFirstChild(TP_TOOL_NAME)) then
+        notify("Тул для ТП", "Тул уже есть", "warn")
+        return
+    end
+    if not bp then return end
+
+    local tool = Instance.new("Tool")
+    tool.Name = TP_TOOL_NAME
+    tool.RequiresHandle = false
+    tool.CanBeDropped = false
+    tool.ToolTip = "Нажми на карту для ТП"
+
+    local mouse = speaker:GetMouse()
+    tool.Activated:Connect(function()
+        local hrp = getHRP()
+        if hrp and mouse.Hit then
+            doInternalTP(hrp, CFrame.new(mouse.Hit.Position + Vector3.new(0, 3, 0)))
+        end
+    end)
+    tool.Parent = bp
+    notify("Тул для ТП", "Тул выдан", "success")
+end)
+
+TpTab:CreateInput("Ввести ник игрока для ТП...", function(text)
+    tpPlayerName = text or ""
+end)
+
+TpTab:CreateButton("ТП к игроку", function() tpToPlayer(false) end)
+
+local tpPlrToken = 0
+TpTab:CreateToggle("Loop ТП к игроку", false, function(v)
+    state.tpPlrLoop = v
+    tpPlrToken += 1
+    local token = tpPlrToken
+    if v then
+        task.spawn(function()
+            while state.tpPlrLoop and tpPlrToken == token do
+                tpToPlayer(true)
+                task.wait(1)
+            end
+        end)
+    end
+end)
+
+local airPart
+local airToken = 0
+
+local function feetY(hrp, hum)
+    if hum.RigType == Enum.HumanoidRigType.R6 then
+        return hrp.Position.Y - 3
+    end
+    return hrp.Position.Y - (hrp.Size.Y / 2 + hum.HipHeight)
+end
+
+HelpTab:CreateToggle("Ходить в воздухе и не падать", false, function(v)
+    state.airWalk = v
+    airToken += 1
+    local token = airToken
+    if v then
+        airPart = Instance.new("Part")
+        airPart.Name = "ApexAirWalk"
+        airPart.Anchored = true
+        airPart.CanCollide = true
+        airPart.Transparency = 0.8
+        airPart.Size = Vector3.new(6, 1, 6)
+        airPart.Parent = workspace
+
+        task.spawn(function()
+            local lastPos
+            while state.airWalk and airToken == token do
+                local hrp, hum = getHRP(), getHum()
+                if hrp and hum and airPart then
+                    if not lastPos or (hrp.Position - lastPos).Magnitude > 1 then
+                        lastPos = hrp.Position
+                        airPart.Position = Vector3.new(hrp.Position.X, feetY(hrp, hum) - airPart.Size.Y / 2, hrp.Position.Z)
+                    end
+                end
+                task.wait(0.2)
+            end
+        end)
+    else
+        if airPart then
+            airPart:Destroy()
+            airPart = nil
+        end
+    end
+end)
+
+HelpTab:CreateToggle("Анти АФК", false, function(v)
+    state.antiAfk = v
+    if v then
+        bind("antiAfk", speaker.Idled, function()
+            pcall(function()
+                VirtualUser:CaptureController()
+                VirtualUser:ClickButton2(Vector2.new())
+            end)
+        end)
+    else
+        unbind("antiAfk")
+    end
+end)
+
+HelpTab:CreateToggle("Смотреть лицом на игроков", false, function(v)
+    state.lookAt = v
+    if v then
+        bind("lookAt", RunService.Heartbeat, function()
+            if not state.lookAt then return end
+            local hrp = getHRP()
+            if not hrp then return end
+            local closest, minDist = nil, math.huge
+            for _, plr in ipairs(Players:GetPlayers()) do
+                if plr ~= speaker and plr.Character then
+                    local t = plr.Character:FindFirstChild("HumanoidRootPart")
+                    if t then
+                        local d = (hrp.Position - t.Position).Magnitude
+                        if d < minDist then
+                            minDist = d
+                            closest = t
+                        end
+                    end
+                end
+            end
+            if closest then
+                _internalTP = true
+                hrp.CFrame = CFrame.new(hrp.Position, Vector3.new(closest.Position.X, hrp.Position.Y, closest.Position.Z))
+                if antiTP_lastPos ~= nil then antiTP_lastPos = hrp.Position end
+                _internalTP = false
+            end
+        end)
+    else
+        unbind("lookAt")
+    end
+end)
+
+local touchStore = setmetatable({}, { __mode = "k" })
+
+local function disableTouchPart(p)
+    if p:IsA("BasePart") and p.CanTouch then
+        touchStore[p] = true
+        p.CanTouch = false
+    end
+end
+
+HelpTab:CreateToggle("Отключить касания персонажа", false, function(v)
+    state.noTouch = v
+    if v then
+        local char = getChar()
+        if char then
+            for _, p in ipairs(char:GetDescendants()) do
+                disableTouchPart(p)
+            end
+        end
+        for _, obj in ipairs(workspace:GetDescendants()) do
+            if obj:IsA("BasePart") and obj:FindFirstChildOfClass("TouchTransmitter") then
+                disableTouchPart(obj)
+            end
+        end
+        bind("touchAdd", workspace.DescendantAdded, function(obj)
+            if not state.noTouch then return end
+            if obj:IsA("TouchTransmitter") and obj.Parent and obj.Parent:IsA("BasePart") then
+                disableTouchPart(obj.Parent)
+            elseif obj:IsA("BasePart") and obj:FindFirstChildOfClass("TouchTransmitter") then
+                disableTouchPart(obj)
+            end
+        end)
+    else
+        unbind("touchAdd")
+        for p in pairs(touchStore) do
+            if p.Parent then p.CanTouch = true end
+        end
+        table.clear(touchStore)
+    end
+end)
+
+local airTime = 0
+
+HelpTab:CreateToggle("Плавное падение", false, function(v)
+    state.slowFall = v
+    airTime = 0
+    if v then
+        bind("slowFall", RunService.Heartbeat, function(dt)
+            if not state.slowFall then return end
+            local hum, hrp = getHum(), getHRP()
+            if not hum or not hrp then return end
+            if hum.FloorMaterial == Enum.Material.Air then
+                airTime += dt
+                if airTime > 2 then
+                    local vel = hrp.AssemblyLinearVelocity
+                    hrp.AssemblyLinearVelocity = Vector3.new(vel.X, vel.Y * 0.9, vel.Z)
+                end
+            else
+                airTime = 0
+            end
+        end)
+    else
+        unbind("slowFall")
+    end
+end)
+
+local ragStates = {
+    Enum.HumanoidStateType.Physics,
+    Enum.HumanoidStateType.Ragdoll,
+    Enum.HumanoidStateType.FallingDown,
+    Enum.HumanoidStateType.PlatformStanding,
+    Enum.HumanoidStateType.Seated,
+    Enum.HumanoidStateType.GettingUp,
+}
+
+HelpTab:CreateToggle("Анти-рагдолл", false, function(v)
+    state.antiRagdoll = v
+    if v then
+        bind("antiRag", RunService.Heartbeat, function()
+            if not state.antiRagdoll then return end
+            local hum = getHum()
+            if not hum or hum.Health <= 0 then return end
+            local st = hum:GetState()
+            for _, bad in ipairs(ragStates) do
+                if st == bad then
+                    hum:ChangeState(Enum.HumanoidStateType.Running)
+                    break
+                end
+            end
+            if hum.PlatformStand then hum.PlatformStand = false end
+            if hum.Sit then hum.Sit = false end
+        end)
+    else
+        unbind("antiRag")
+    end
+end)
+
+HelpTab:CreateToggle("Авто прыжок через препятствия", false, function(v)
+    state.autoJump = v
+    if v then
+        bind("autoJump", RunService.Heartbeat, function()
+            if not state.autoJump then return end
+            local hrp, hum = getHRP(), getHum()
+            if not hrp or not hum then return end
+            if hum.FloorMaterial == Enum.Material.Air then return end
+
+            local params = RaycastParams.new()
+            params.FilterType = Enum.RaycastFilterType.Exclude
+            params.FilterDescendantsInstances = {speaker.Character}
+
+            local res = workspace:Raycast(hrp.Position, hrp.CFrame.LookVector * 8, params)
+            if res and res.Instance then
+                local model = res.Instance:FindFirstAncestorOfClass("Model")
+                if model and Players:GetPlayerFromCharacter(model) then return end
+                hum:ChangeState(Enum.HumanoidStateType.Jumping)
+            end
+        end)
+    else
+        unbind("autoJump")
+    end
+end)
+
+local lastDeathPos = nil
+local deathCharConn = nil
+local deathDied = false
+
+local function setupDeathListener(char)
+    local hum = char:WaitForChild("Humanoid", 5)
+    if not hum then return end
+    pcall(function()
+        hum.Died:Connect(function()
+            if not state.deathTP then return end
+            deathDied = true
+            local hrp = char:FindFirstChild("HumanoidRootPart")
+            if hrp then
+                lastDeathPos = hrp.Position
+            end
+        end)
+    end)
+end
+
+HelpTab:CreateToggle("Возвращение на место смерти", false, function(v)
+    state.deathTP = v
+    if v then
+        lastDeathPos = nil
+        deathDied = false
+
+        bind("deathTrack", RunService.Heartbeat, function()
+            if not state.deathTP then return end
+            if deathDied then return end
+            local hrp = getHRP()
+            local hum = getHum()
+            if hrp and hum and hum.Health > 0 then
+                lastDeathPos = hrp.Position
+            end
+            if hum and hum.Health <= 0 then
+                deathDied = true
+            end
+        end)
+
+        local cur = getChar()
+        if cur then setupDeathListener(cur) end
+
+        if deathCharConn then deathCharConn:Disconnect() end
+        deathCharConn = speaker.CharacterAdded:Connect(function(char)
+            if not state.deathTP then return end
+            setupDeathListener(char)
+            task.wait(1.5)
+            if not state.deathTP then return end
+            if not deathDied or not lastDeathPos then return end
+            local hrp = char:WaitForChild("HumanoidRootPart", 5)
+            if hrp then
+                doInternalTP(hrp, CFrame.new(lastDeathPos + Vector3.new(0, 3, 0)))
+                notify("Смерть", "ТП на место смерти", "success")
+            end
+            deathDied = false
+            lastDeathPos = nil
+        end)
+    else
+        unbind("deathTrack")
+        if deathCharConn then
+            deathCharConn:Disconnect()
+            deathCharConn = nil
+        end
+        lastDeathPos = nil
+        deathDied = false
+    end
+end)
+
+local destroyY = workspace.FallenPartsDestroyHeight
+
+HelpTab:CreateToggle("Анти-Войд", false, function(v)
+    state.antiVoid = v
+    if v then
+        bind("antiVoid", RunService.Stepped, function()
+            if not state.antiVoid then return end
+            local hrp = getHRP()
+            if not hrp then return end
+            if hrp.Position.Y <= destroyY + 25 then
+                local vel = hrp.AssemblyLinearVelocity
+                hrp.AssemblyLinearVelocity = Vector3.new(vel.X, vel.Y + 250, vel.Z)
+            end
+        end)
+    else
+        unbind("antiVoid")
+    end
+end)
+
+local wallClimbSpeed = 25
+
+HelpTab:CreateToggle("Лазать по стенам", false, function(v)
+    state.wallClimb = v
+    if v then
+        bind("wallClimb", RunService.Heartbeat, function()
+            if not state.wallClimb then return end
+            local hrp, hum = getHRP(), getHum()
+            if not hrp or not hum then return end
+
+            local params = RaycastParams.new()
+            params.FilterType = Enum.RaycastFilterType.Exclude
+            params.FilterDescendantsInstances = {speaker.Character}
+
+            local res = workspace:Raycast(hrp.Position, hrp.CFrame.LookVector * 3, params)
+            if not res or not res.Instance then return end
+
+            local model = res.Instance:FindFirstAncestorOfClass("Model")
+            if model and Players:GetPlayerFromCharacter(model) then return end
+
+            local mv = getMoveWorld(false)
+            if mv.Magnitude < 0.01 then return end
+
+            local lookFlat = Vector3.new(hrp.CFrame.LookVector.X, 0, hrp.CFrame.LookVector.Z)
+            if lookFlat.Magnitude < 0.01 then return end
+            lookFlat = lookFlat.Unit
+
+            local dot = mv.Unit:Dot(lookFlat)
+            local vSpeed = 0
+            if dot > 0.3 then vSpeed = wallClimbSpeed
+            elseif dot < -0.3 then vSpeed = -wallClimbSpeed end
+
+            local vel = hrp.AssemblyLinearVelocity
+            hrp.AssemblyLinearVelocity = Vector3.new(vel.X, vSpeed, vel.Z)
+        end)
+    else
+        unbind("wallClimb")
+    end
+end)
+
+local serverSortMode = "lowest_ping"
+
+HelpTab:CreateDropdown("Какой сервер", {
+    "меньше пинг",
+    "больше всего игроков",
+    "меньше всего игроков"
+}, function(sel)
+    local s = tostring(sel or ""):lower()
+    if s:find("больше") then
+        serverSortMode = "highest_players"
+    elseif s:find("меньше всего") then
+        serverSortMode = "lowest_players"
+    else
+        serverSortMode = "lowest_ping"
+    end
+    notify("Сервер", "Режим: " .. serverSortMode, "info")
+end)
+
+HelpTab:CreateButton("Сменить сервер", function()
+    local placeId = game.PlaceId
+    local url = "https://games.roblox.com/v1/games/" .. tostring(placeId) .. "/servers/Public?sortOrder=Asc&limit=100"
+
+    local req = (syn and syn.request) or http_request or request or (http and http.request)
+    if not req then
+        notify("Сервер", "HTTP недоступен", "error")
+        return
+    end
+
+    local ok, res = pcall(req, {Url = url, Method = "GET"})
+    if not ok or not res or not res.Body then
+        notify("Сервер", "Ошибка запроса", "error")
+        return
+    end
+
+    local ok2, data = pcall(function() return HttpService:JSONDecode(res.Body) end)
+    if not ok2 or type(data) ~= "table" or type(data.data) ~= "table" then
+        notify("Сервер", "Ошибка парсинга", "error")
+        return
+    end
+
+    local servers = data.data
+    if #servers == 0 then
+        notify("Сервер", "Серверов не найдено", "warn")
+        return
+    end
+
+    table.sort(servers, function(a, b)
+        if serverSortMode == "highest_players" then
+            return (a.playing or 0) > (b.playing or 0)
+        elseif serverSortMode == "lowest_players" then
+            return (a.playing or 0) < (b.playing or 0)
+        else
+            local pa, pb = a.ping, b.ping
+            if pa and pb then
+                return pa < pb
+            elseif pa then
+                return true
+            elseif pb then
+                return false
+            else
+                return (a.playing or 0) < (b.playing or 0)
+            end
+        end
+    end)
+
+    local best = servers[1]
+    if not best or not best.id then
+        notify("Сервер", "Не найден подходящий сервер", "error")
+        return
+    end
+
+    notify("Сервер", "Режим: " .. serverSortMode .. " | Игроков: " .. tostring(best.playing or 0), "info")
+
+    local okTP, errTP = pcall(function()
+        TeleportService:TeleportToPlaceInstance(placeId, best.id, speaker)
+    end)
+    if okTP then
+        notify("Сервер", "Телепорт на " .. tostring(best.playing or 0) .. " игроков", "success")
+    else
+        notify("Сервер", "ТП отклонён: " .. tostring(errTP), "error")
+    end
+end)
+
+HelpTab:CreateToggle("Анти-телепорт", false, function(v)
+    state.antiTP = v
+    if v then
+        antiTP_lastPos = nil
+        antiTP_lastChar = nil
+        antiTP_restoring = false
+
+        bind("antiTPDetect", RunService.Stepped, function()
+            if not state.antiTP then return end
+            if antiTP_restoring then return end
+            if _internalTP then
+                local hrp0 = getHRP()
+                if hrp0 then antiTP_lastPos = hrp0.Position end
+                return
+            end
+
+            local hrp = getHRP()
+            local char = getChar()
+
+            if not hrp or not char then
+                antiTP_lastPos = nil
+                antiTP_lastChar = nil
+                return
+            end
+
+            if char ~= antiTP_lastChar then
+                antiTP_lastChar = char
+                antiTP_lastPos = hrp.Position
+                return
+            end
+
+            local pos = hrp.Position
+            if antiTP_lastPos then
+                local dist = (pos - antiTP_lastPos).Magnitude
+                if dist > 20 then
+                    antiTP_restoring = true
+                    local targetPos = antiTP_lastPos
+                    task.spawn(function()
+                        RunService.Heartbeat:Wait()
+                        if state.antiTP then
+                            local hrp2 = getHRP()
+                            if hrp2 then
+                                _internalTP = true
+                                hrp2.CFrame = CFrame.new(targetPos)
+                                hrp2.AssemblyLinearVelocity = Vector3.zero
+                                hrp2.AssemblyAngularVelocity = Vector3.zero
+                                antiTP_lastPos = targetPos
+                                _internalTP = false
+                            end
+                        end
+                        antiTP_restoring = false
+                    end)
+                    return
+                end
+            end
+            antiTP_lastPos = pos
+        end)
+    else
+        unbind("antiTPDetect")
+        antiTP_lastPos = nil
+        antiTP_lastChar = nil
+        antiTP_restoring = false
+    end
+end)
+
+local clickPointEnabled = false
+local clickPoint = nil
+local VIM = nil
+
+local function getVIM()
+    if VIM then return VIM end
+    local ok, svc = pcall(function() return game:GetService("VirtualInputManager") end)
+    if ok and svc then VIM = svc; return VIM end
+    if VirtualInputManager then VIM = VirtualInputManager; return VIM end
+    return nil
+end
+
+HelpTab:CreateButton("Поставить точку на экране", function()
+    clickPointEnabled = true
+    notify("Клик", "Нажми на экран", "info")
+
+    local conn
+    conn = UIS.InputBegan:Connect(function(input, processed)
+        if not clickPointEnabled then return end
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            clickPoint = Vector2.new(input.Position.X, input.Position.Y)
+            clickPointEnabled = false
+            notify("Клик", "Точка: " .. math.floor(clickPoint.X) .. ", " .. math.floor(clickPoint.Y), "success")
+            if conn then conn:Disconnect() end
+        end
+    end)
+end)
+
+HelpTab:CreateToggle("Начать кликать в точку", false, function(v)
+    state.clickPoint = v
+    if v then
+        if not clickPoint then
+            notify("Клик", "Сначала поставь точку", "warn")
+            state.clickPoint = false
+            return
+        end
+        local vim = getVIM()
+        if not vim then
+            notify("Клик", "VirtualInputManager недоступен", "error")
+            state.clickPoint = false
+            return
+        end
+        bind("clickPoint", RunService.Heartbeat, function()
+            if not state.clickPoint or not clickPoint then return end
+            pcall(function()
+                vim:SendMouseButtonEvent(clickPoint.X, clickPoint.Y, 0, true, game, 0)
+                vim:SendMouseButtonEvent(clickPoint.X, clickPoint.Y, 0, false, game, 0)
+            end)
+        end)
+    else
+        unbind("clickPoint")
+    end
+end)
+
+local prompts = {}
+local held = {}
+local done = {}
+local holdThreads = {}
+local holdToken = 0
+local rescanThread = nil
+
+local function promptPos(p)
+    local par = p.Parent
+    if not par then return nil end
+    if par:IsA("BasePart") then return par.Position end
+    if par:IsA("Attachment") then return par.WorldPosition end
+    if par:IsA("Model") then return par:GetPivot().Position end
+    return nil
+end
+
+local function trackPrompt(p)
+    if prompts[p] then return end
+    prompts[p] = p.Triggered:Connect(function(plr)
+        if plr ~= speaker then return end
+        task.delay(1, function()
+            pcall(function() p:InputHoldEnd() end)
+            held[p] = nil
+            done[p] = true
+        end)
+    end)
+end
+
+local function untrackPrompt(p)
+    if prompts[p] then
+        prompts[p]:Disconnect()
+        prompts[p] = nil
+    end
+    held[p], done[p] = nil, nil
+    holdThreads[p] = nil
+end
+
+local function checkPromptHold(p)
+    if not state.autoHold then return end
+    if not p or not p.Parent then return end
+
+    local hrp = getHRP()
+    if not hrp then return end
+
+    local pos = promptPos(p)
+    if not pos or not p.Enabled then return end
+
+    local dist = (hrp.Position - pos).Magnitude
+    local maxDist = p.MaxActivationDistance or 10
+
+    if dist <= maxDist then
+        if not holdThreads[p] then
+            holdThreads[p] = task.spawn(function()
+                done[p] = nil
+                local triggered = false
+                local conn
+                conn = p.Triggered:Connect(function() triggered = true end)
+
+                local startTime = os.clock()
+                while not triggered and os.clock() - startTime < 5 do
+                    if not p.Parent or not p.Enabled then break end
+                    pcall(function() p:InputHoldBegin() end)
+                    task.wait(0.1)
+                end
+
+                pcall(function() p:InputHoldEnd() end)
+                if conn then conn:Disconnect() end
+
+                if triggered then
+                    done[p] = true
+                    task.wait(1)
+                else
+                    done[p] = nil
+                end
+
+                holdThreads[p] = nil
+            end)
+        end
+    else
+        if done[p] then done[p] = nil end
+    end
+end
+
+HelpTab:CreateToggle("Авто-зажатие кнопки(кнопка по которой пальцем зажимать)", false, function(v)
+    state.autoHold = v
+    holdToken += 1
+    local token = holdToken
+
+    if rescanThread then
+        task.cancel(rescanThread)
+        rescanThread = nil
+    end
+
+    if v then
+        bind("promptAdded", workspace.DescendantAdded, function(d)
+            if d:IsA("ProximityPrompt") then trackPrompt(d) end
+        end)
+
+        task.spawn(function()
+            local n = 0
+            for _, d in ipairs(workspace:GetDescendants()) do
+                if not state.autoHold or holdToken ~= token then return end
+                if d:IsA("ProximityPrompt") then trackPrompt(d) end
+                n += 1
+                if n % 500 == 0 then task.wait() end
+            end
+        end)
+
+        rescanThread = task.spawn(function()
+            while state.autoHold and holdToken == token do
+                task.wait(2)
+                if not state.autoHold or holdToken ~= token then break end
+                for _, d in ipairs(workspace:GetDescendants()) do
+                    if not state.autoHold or holdToken ~= token then break end
+                    if d:IsA("ProximityPrompt") then trackPrompt(d) end
+                end
+            end
+        end)
+
+        task.spawn(function()
+            while state.autoHold and holdToken == token do
+                if getHRP() then
+                    for p in pairs(prompts) do
+                        if not p.Parent then
+                            untrackPrompt(p)
+                        else
+                            checkPromptHold(p)
+                        end
+                    end
+                end
+                task.wait(0.1)
+            end
+        end)
+    else
+        unbind("promptAdded")
+        for p in pairs(held) do
+            pcall(function() p:InputHoldEnd() end)
+        end
+        for p in pairs(prompts) do
+            untrackPrompt(p)
+        end
+        for p, thread in pairs(holdThreads) do
+            if thread then task.cancel(thread) end
+        end
+        table.clear(held)
+        table.clear(done)
+        table.clear(holdThreads)
+    end
+end)
+
+local scriptClicked = {}
+
+local function runOnce(key, url)
+    if scriptClicked[key] then
+        notify("Скрипты", "второй раз нельзя запустить!!", "warn")
+        return
+    end
+    scriptClicked[key] = true
+    task.spawn(function()
+        local ok, err = pcall(function()
+            loadstring(game:HttpGet(url))()
+        end)
+        if not ok then
+            scriptClicked[key] = false
+            notify("Скрипты", "Ошибка: " .. tostring(err), "error")
+        end
+    end)
+end
+
+ScriptsTab:CreateButton("Скрипт на Touch fling", function()
+    runOnce("touchFling", "https://pastebin.com/raw/3Mvedqne")
+end)
+
+ScriptsTab:CreateButton("Скрипт на чат (не работает = писать в мой чат)", function()
+    runOnce("chat", "https://pastebin.com/raw/U2s3dkUa")
+end)
+
+ScriptsTab:CreateButton("Скрипт на свободную камеру", function()
+    runOnce("freeCam", "https://pastebin.com/raw/EX407bWL")
+end)
+
+ScriptsTab:CreateButton("Скрипт на универсальный аим бот", function()
+    runOnce("aim", "https://raw.githubusercontent.com/d4195590-cyber/Aim-universal/refs/heads/main/Code%20aim")
+end)
+
+local silentAimEnabled = false
+local silentAimTeamCheck = false
+local silentAimVisibilityCheck = false
+local silentAimFOV = 200
+local showFOV = false
+local fovCenter = false
+local silentAimHookInstalled = false
+local silentAimBaseNamecall = nil
+
+local fovCircle = nil
+if Drawing then
+    fovCircle = Drawing.new("Circle")
+    fovCircle.Color = Color3.fromRGB(255, 0, 0)
+    fovCircle.Thickness = 2
+    fovCircle.Transparency = 1
+    fovCircle.Filled = false
+    fovCircle.Visible = false
+end
+
+local function getSilentAimTarget()
+    local cam = workspace.CurrentCamera
+    if not cam then return nil end
+    local center = Vector2.new(cam.ViewportSize.X / 2, cam.ViewportSize.Y / 2)
+    local myTeam = speaker.Team
+    local best, bestDist = nil, silentAimFOV
+
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= speaker and plr.Character then
+            local head = plr.Character:FindFirstChild("Head")
+            local hum = plr.Character:FindFirstChildOfClass("Humanoid")
+            if head and hum and hum.Health > 0 then
+                local skip = false
+                if silentAimTeamCheck and myTeam and plr.Team == myTeam then
+                    skip = true
+                end
+                if not skip then
+                    local screenPos, onScreen = cam:WorldToViewportPoint(head.Position)
+                    if onScreen and screenPos.Z > 0 then
+                        local dist = (Vector2.new(screenPos.X, screenPos.Y) - center).Magnitude
+                        if dist <= bestDist then
+                            if silentAimVisibilityCheck then
+                                local origin = cam.CFrame.Position
+                                local params = RaycastParams.new()
+                                params.FilterType = Enum.RaycastFilterType.Exclude
+                                params.FilterDescendantsInstances = {speaker.Character}
+                                local res = workspace:Raycast(origin, (head.Position - origin), params)
+                                if res and res.Instance and not res.Instance:IsDescendantOf(plr.Character) then
+                                    skip = true
+                                end
+                            end
+                            if not skip then
+                                bestDist = dist
+                                best = head
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return best
+end
+
+local function installSilentAimHook()
+    if silentAimHookInstalled then return true end
+    if not hookmetamethod or not newcclosure then
+        return false, "hookmetamethod недоступен"
+    end
+
+    if not origKickNamecall then
+        local ok, orig = pcall(function()
+            return hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
+                return origKickNamecall(self, ...)
+            end))
+        end)
+        if ok and orig then origKickNamecall = orig end
+    end
+
+    local prev = origKickNamecall
+    if not prev then return false, "нет предыдущего __namecall" end
+
+    local ok, err = pcall(function()
+        silentAimBaseNamecall = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
+            if silentAimEnabled and getnamecallmethod() == "Raycast" and not checkcaller() then
+                local args = {...}
+                local origin = args[1]
+                local direction = args[2]
+                if typeof(origin) == "Vector3" and typeof(direction) == "Vector3" then
+                    local target = getSilentAimTarget()
+                    if target then
+                        args[2] = (target.Position - origin).Unit * 1000
+                        return prev(self, table.unpack(args))
+                    end
+                end
+            end
+            return prev(self, ...)
+        end))
+    end)
+
+    if not ok then
+        return false, tostring(err)
+    end
+
+    silentAimHookInstalled = true
+    return true
+end
+
+SilentAimTab:CreateToggle("Включить Silent aim", false, function(v)
+    silentAimEnabled = v
+    if v then
+        local ok, err = installSilentAimHook()
+        if not ok then
+            silentAimEnabled = false
+            notify("Silent аим", tostring(err), "error")
+        else
+            notify("Silent аим", "Включён", "success")
+        end
+    else
+        notify("Silent аим", "Выключен", "warn")
+    end
+end)
+
+SilentAimTab:CreateToggle("Проверка команды", false, function(v)
+    silentAimTeamCheck = v
+end)
+
+SilentAimTab:CreateToggle("Проверка видимости", false, function(v)
+    silentAimVisibilityCheck = v
+end)
+
+SilentAimTab:CreateInput("РАЗМЕР FOV", function(text)
+    local n = tonumber(text)
+    if n and n > 0 then
+        silentAimFOV = n
+        if fovCircle then fovCircle.Radius = n end
+    end
+end)
+
+SilentAimTab:CreateToggle("Показать FOV", false, function(v)
+    showFOV = v
+    if fovCircle then
+        fovCircle.Visible = v and silentAimEnabled
+    end
+end)
+
+SilentAimTab:CreateToggle("FOV по центру экрана", false, function(v)
+    fovCenter = v
+end)
+
+RunService.RenderStepped:Connect(function()
+    if not fovCircle then return end
+    if showFOV and silentAimEnabled then
+        fovCircle.Visible = true
+        fovCircle.Radius = silentAimFOV
+        if fovCenter then
+            local cam = workspace.CurrentCamera
+            if cam then
+                fovCircle.Position = Vector2.new(cam.ViewportSize.X / 2, cam.ViewportSize.Y / 2)
+            end
+        else
+            local mouse = UIS:GetMouseLocation()
+            fovCircle.Position = mouse
+        end
+    else
+        fovCircle.Visible = false
+    end
+end)
+
+Window:Notify("🎄🎄Nyxen Hub", "Скрипт загружен! v2.0", "success", 4)
