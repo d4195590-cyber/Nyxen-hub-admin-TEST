@@ -1823,6 +1823,10 @@ local SilentAimSettings = {
     MultiTarget = false
 }
 
+-- ИСПРАВЛЕНО: определяем Camera и Mouse!
+local Camera = workspace.CurrentCamera
+local Mouse = speaker:GetMouse()
+
 local GetPlayers = Players.GetPlayers
 local WorldToScreen = Camera.WorldToScreenPoint
 local WorldToViewportPoint = Camera.WorldToViewportPoint
@@ -1832,28 +1836,36 @@ local GetMouseLocation = UIS.GetMouseLocation
 
 local ValidTargetParts = {"Head", "HumanoidRootPart", "Torso"}
 
--- Глобальные переменные для Drawing (могут быть nil!)
+-- Глобальные переменные для Drawing (могут быть nil)
 local fov_circle = nil
 local mouse_box = nil
-local oldNamecall = nil
-local oldIndex = nil
 
 -- ============ SILENT AIM ФУНКЦИИ ============
 
+local function getCamera()
+    return workspace.CurrentCamera
+end
+
 local function getMousePosition()
     if SilentAimSettings.FOVFromCenter then
-        local viewportSize = workspace.CurrentCamera.ViewportSize
+        local cam = getCamera()
+        if not cam then return Vector2.new(0, 0) end
+        local viewportSize = cam.ViewportSize
         return Vector2.new(viewportSize.X / 2, viewportSize.Y / 2)
     end
     return GetMouseLocation(UIS)
 end
 
 local function getPositionOnScreen(Vector)
-    local Vec3, OnScreen = WorldToScreen(workspace.CurrentCamera, Vector)
+    local cam = getCamera()
+    if not cam then return Vector2.new(0, 0), false end
+    local Vec3, OnScreen = WorldToScreen(cam, Vector)
     return Vector2.new(Vec3.X, Vec3.Y), OnScreen
 end
 
 local function IsPlayerVisible(Player)
+    local cam = getCamera()
+    if not cam then return false end
     local PlayerCharacter = Player.Character
     local LocalPlayerCharacter = speaker.Character
     if not (PlayerCharacter and LocalPlayerCharacter) then 
@@ -1865,13 +1877,18 @@ local function IsPlayerVisible(Player)
     end
     local CastPoints = {PlayerRoot.Position}
     local IgnoreList = {LocalPlayerCharacter, PlayerCharacter}
-    local ObscuringObjects = #GetPartsObscuringTarget(workspace.CurrentCamera, CastPoints, IgnoreList)
-    return ObscuringObjects == 0
+    local ok, result = pcall(function()
+        return GetPartsObscuringTarget(cam, CastPoints, IgnoreList)
+    end)
+    if not ok then return true end
+    return #result == 0
 end
 
 local function getClosestPlayer()
     local Closest = nil
     local DistanceToMouse = math.huge
+    local mousePos = getMousePosition()
+    
     for _, Player in pairs(GetPlayers(Players)) do
         if Player == speaker then 
             continue 
@@ -1886,7 +1903,7 @@ local function getClosestPlayer()
         if SilentAimSettings.VisibleCheck and not IsPlayerVisible(Player) then 
             continue 
         end
-        local HumanoidRootPart = FindFirstChild(Character, "HumanoidRootPart")
+        local HumanoidRootPart = FindFirstChild(Character, SilentAimSettings.TargetPart ~= "Random" and SilentAimSettings.TargetPart or "HumanoidRootPart")
         local Humanoid = FindFirstChild(Character, "Humanoid")
         if not HumanoidRootPart or not Humanoid or Humanoid.Health <= 0 then 
             continue 
@@ -1895,13 +1912,14 @@ local function getClosestPlayer()
         if not OnScreen then 
             continue 
         end
-        local Distance = (getMousePosition() - ScreenPosition).Magnitude
+        local Distance = (mousePos - ScreenPosition).Magnitude
         if Distance <= SilentAimSettings.FOVRadius and Distance < DistanceToMouse then
             local targetPart
             if SilentAimSettings.TargetPart == "Random" then
-                targetPart = Character[ValidTargetParts[math.random(1, #ValidTargetParts)]]
+                local partName = ValidTargetParts[math.random(1, #ValidTargetParts)]
+                targetPart = Character:FindFirstChild(partName)
             else
-                targetPart = Character[SilentAimSettings.TargetPart]
+                targetPart = Character:FindFirstChild(SilentAimSettings.TargetPart)
             end
             if targetPart then
                 Closest = targetPart
@@ -1914,6 +1932,8 @@ end
 
 local function getAllValidTargets()
     local targets = {}
+    local mousePos = getMousePosition()
+    
     for _, Player in pairs(GetPlayers(Players)) do
         if Player == speaker then continue end
         if SilentAimSettings.TeamCheck and Player.Team and speaker.Team and Player.Team == speaker.Team then continue end
@@ -1925,19 +1945,20 @@ local function getAllValidTargets()
         local Humanoid = FindFirstChild(Character, "Humanoid")
         if not Humanoid or Humanoid.Health <= 0 then continue end
         
-        local head = Character[ValidTargetParts[1]]
-        if not head then continue end
-        local ScreenPosition, OnScreen = getPositionOnScreen(head.Position)
+        local checkPart = Character:FindFirstChild("HumanoidRootPart")
+        if not checkPart then continue end
+        local ScreenPosition, OnScreen = getPositionOnScreen(checkPart.Position)
         if not OnScreen then continue end
         
-        local Distance = (getMousePosition() - ScreenPosition).Magnitude
+        local Distance = (mousePos - ScreenPosition).Magnitude
         if Distance > SilentAimSettings.FOVRadius then continue end
         
         local targetPart
         if SilentAimSettings.TargetPart == "Random" then
-            targetPart = Character[ValidTargetParts[math.random(1, #ValidTargetParts)]]
+            local partName = ValidTargetParts[math.random(1, #ValidTargetParts)]
+            targetPart = Character:FindFirstChild(partName)
         else
-            targetPart = Character[SilentAimSettings.TargetPart]
+            targetPart = Character:FindFirstChild(SilentAimSettings.TargetPart)
         end
         if targetPart then
             table.insert(targets, targetPart)
@@ -1956,7 +1977,7 @@ local function CalculateChance(Percentage)
     return chance <= Percentage / 100
 end
 
--- ============ ОТРИСОВКА FOV (обёрнуто в pcall!) ============
+-- ============ DRAWING (в pcall!) ============
 
 local drawingOk, drawingErr = pcall(function()
     fov_circle = Drawing.new("Circle")
@@ -1982,9 +2003,10 @@ if not drawingOk then
     notify("Silent Aim", "Drawing API недоступен: " .. tostring(drawingErr), "warn")
 end
 
--- ============ ХУК НА __namecall (АНТИ КИК + SILENT AIM) ============
+-- ============ ХУК НА __namecall ============
 
 local namecallOk, namecallErr = pcall(function()
+    local oldNamecall
     oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(...)
         local Method = getnamecallmethod()
         local Arguments = {...}
@@ -1999,60 +2021,40 @@ local namecallOk, namecallErr = pcall(function()
         end
         
         -- SILENT AIM
-        if not SilentAimSettings.Enabled then
-            return oldNamecall(...)
-        end
-        
-        local chance = CalculateChance(SilentAimSettings.HitChance)
-        
-        if self == workspace and not checkcaller() and chance then
-            local target = nil
+        if SilentAimSettings.Enabled and self == workspace and not checkcaller() then
+            local chance = CalculateChance(SilentAimSettings.HitChance)
             
-            if SilentAimSettings.MultiTarget then
-                local targets = getAllValidTargets()
-                if #targets > 0 then
-                    target = targets[math.random(1, #targets)]
+            if chance then
+                local target = nil
+                
+                if SilentAimSettings.MultiTarget then
+                    local targets = getAllValidTargets()
+                    if #targets > 0 then
+                        target = targets[math.random(1, #targets)]
+                    end
+                else
+                    target = getClosestPlayer()
                 end
-            else
-                target = getClosestPlayer()
-            end
-            
-            if target then
-                if Method == "Raycast" then
-                    if #Arguments >= 3 then
-                        local Origin = Arguments[2]
-                        local Direction = getDirection(Origin, target.Position)
-                        Arguments[3] = Direction
-                        return oldNamecall(unpack(Arguments))
-                    end
-                elseif Method == "FindPartOnRay" or Method == "findPartOnRay" then
-                    if #Arguments >= 2 then
-                        local A_Ray = Arguments[2]
-                        if A_Ray and typeof(A_Ray) == "Ray" then
-                            local Origin = A_Ray.Origin
+                
+                if target then
+                    if Method == "Raycast" then
+                        if #Arguments >= 3 then
+                            local Origin = Arguments[2]
                             local Direction = getDirection(Origin, target.Position)
-                            Arguments[2] = Ray.new(Origin, Direction)
+                            Arguments[3] = Direction
                             return oldNamecall(unpack(Arguments))
                         end
-                    end
-                elseif Method == "FindPartOnRayWithWhitelist" then
-                    if #Arguments >= 2 then
-                        local A_Ray = Arguments[2]
-                        if A_Ray and typeof(A_Ray) == "Ray" then
-                            local Origin = A_Ray.Origin
-                            local Direction = getDirection(Origin, target.Position)
-                            Arguments[2] = Ray.new(Origin, Direction)
-                            return oldNamecall(unpack(Arguments))
-                        end
-                    end
-                elseif Method == "FindPartOnRayWithIgnoreList" then
-                    if #Arguments >= 2 then
-                        local A_Ray = Arguments[2]
-                        if A_Ray and typeof(A_Ray) == "Ray" then
-                            local Origin = A_Ray.Origin
-                            local Direction = getDirection(Origin, target.Position)
-                            Arguments[2] = Ray.new(Origin, Direction)
-                            return oldNamecall(unpack(Arguments))
+                    elseif Method == "FindPartOnRay" or Method == "findPartOnRay" 
+                        or Method == "FindPartOnRayWithWhitelist" 
+                        or Method == "FindPartOnRayWithIgnoreList" then
+                        if #Arguments >= 2 then
+                            local A_Ray = Arguments[2]
+                            if A_Ray and typeof(A_Ray) == "Ray" then
+                                local Origin = A_Ray.Origin
+                                local Direction = getDirection(Origin, target.Position)
+                                Arguments[2] = Ray.new(Origin, Direction)
+                                return oldNamecall(unpack(Arguments))
+                            end
                         end
                     end
                 end
@@ -2064,14 +2066,15 @@ local namecallOk, namecallErr = pcall(function()
 end)
 
 if not namecallOk then
-    notify("Silent Aim", "hookmetamethod __namecall недоступен: " .. tostring(namecallErr), "error")
+    notify("Silent Aim", "hookmetamethod __namecall недоступен", "warn")
 end
 
 -- ============ ХУК НА __index ============
 
 local indexOk, indexErr = pcall(function()
+    local oldIndex
     oldIndex = hookmetamethod(game, "__index", newcclosure(function(self, Index)
-        if self == Mouse and not checkcaller() and SilentAimSettings.Enabled and SilentAimSettings.SilentAimMethod == "Mouse.Hit/Target" then
+        if Mouse and self == Mouse and not checkcaller() and SilentAimSettings.Enabled and SilentAimSettings.SilentAimMethod == "Mouse.Hit/Target" then
             local target = nil
             
             if SilentAimSettings.MultiTarget then
@@ -2101,10 +2104,10 @@ local indexOk, indexErr = pcall(function()
 end)
 
 if not indexOk then
-    notify("Silent Aim", "__index hook недоступен: " .. tostring(indexErr), "error")
+    notify("Silent Aim", "__index hook недоступен", "warn")
 end
 
--- ============ UI ЭЛЕМЕНТЫ (вне pcall!) ============
+-- ============ UI ЭЛЕМЕНТЫ ============
 
 SilentAimTab:CreateLabel("🎯 Silent Aim Settings")
 
@@ -2155,7 +2158,6 @@ SilentAimTab:CreateDropdown("Метод", {
     "RayIgnoreList",
     "Mouse.Hit/Target"
 }, function(v)
-    -- Маппинг сокращённых названий на реальные методы
     local methodMap = {
         ["Raycast"] = "Raycast",
         ["FindPartOnRay"] = "FindPartOnRay",
@@ -2188,7 +2190,6 @@ SilentAimTab:CreateSlider("Шанс попадания %", 0, 100, 100, function
     SilentAimSettings.HitChance = v
 end)
 
--- ИСПРАВЛЕНО: диапазон 0..1000 (а не 0..1) из-за math.floor в либе
 SilentAimTab:CreateSlider("Предсказание (x0.001)", 0, 1000, 165, function(v)
     SilentAimSettings.MouseHitPredictionAmount = v / 1000
 end)
@@ -2205,11 +2206,13 @@ RunService.RenderStepped:Connect(function()
     if SilentAimSettings.Enabled and SilentAimSettings.ShowSilentAimTarget and mouse_box then
         local target = getClosestPlayer()
         if target then
-            local cam = workspace.CurrentCamera
-            local RootToViewportPoint, IsOnScreen = WorldToViewportPoint(cam, target.Position)
-            mouse_box.Visible = IsOnScreen
-            if IsOnScreen then
-                mouse_box.Position = Vector2.new(RootToViewportPoint.X - 5, RootToViewportPoint.Y - 5)
+            local cam = getCamera()
+            if cam then
+                local RootToViewportPoint, IsOnScreen = WorldToViewportPoint(cam, target.Position)
+                mouse_box.Visible = IsOnScreen
+                if IsOnScreen then
+                    mouse_box.Position = Vector2.new(RootToViewportPoint.X - 5, RootToViewportPoint.Y - 5)
+                end
             end
         else
             mouse_box.Visible = false
