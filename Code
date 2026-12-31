@@ -2077,7 +2077,7 @@ end))
 
 -- ============ UI ЭЛЕМЕНТЫ ============
 
-SilentAimTab:CreateLabel(".")
+SilentAimTab:CreateLabel("🎯 Silent Aim Settings")
 
 SilentAimTab:CreateToggle("Включить Silent Aim", false, function(v)
     SilentAimSettings.Enabled = v
@@ -2104,7 +2104,7 @@ SilentAimTab:CreateToggle("Предсказание движения", false, fu
     SilentAimSettings.MouseHitPrediction = v
 end)
 
-SilentAimTab:CreateToggle("Мульти-цель (будет исправлен)", false, function(v)
+SilentAimTab:CreateToggle("Мульти-цель", false, function(v)
     SilentAimSettings.MultiTarget = v
 end)
 
@@ -2112,7 +2112,7 @@ SilentAimTab:CreateToggle("FOV от центра экрана", false, function(
     SilentAimSettings.FOVFromCenter = v
 end)
 
-SilentAimTab:CreateToggle("Показать FOV", false, function(v)
+SilentAimTab:CreateToggle("Показать FOV круг", false, function(v)
     SilentAimSettings.FOVVisible = v
     fov_circle.Visible = v
 end)
