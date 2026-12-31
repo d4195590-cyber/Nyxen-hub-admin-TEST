@@ -1841,6 +1841,10 @@ local function getSilentAimTarget()
     local myTeam = speaker.Team
     local best, bestDist = nil, silentAimFOV
 
+    -- Сохраняем ссылки на функции ЧЕРЕЗ ТОЧКУ (не namecall!)
+    local WorldToViewportPoint = cam.WorldToViewportPoint
+    local GetPartsObscuringTarget = cam.GetPartsObscuringTarget
+
     for _, plr in ipairs(Players:GetPlayers()) do
         if plr ~= speaker then
             local char = plr.Character
@@ -1854,23 +1858,23 @@ local function getSilentAimTarget()
                         continue
                     end
 
-                    -- на экране
-                    local screenPos, onScreen = cam:WorldToViewportPoint(hrp.Position)
+                    -- На экране? (через точку!)
+                    local screenPos, onScreen = WorldToViewportPoint(cam, hrp.Position)
                     if not onScreen or screenPos.Z <= 0 then
                         continue
                     end
 
-                    -- в фов
+                    -- В FOV?
                     local dist = (Vector2.new(screenPos.X, screenPos.Y) - center).Magnitude
                     if dist > bestDist then
                         continue
                     end
 
-                    -- вид.
+                    -- Проверка видимости (через точку!)
                     if silentAimVisibilityCheck then
                         local castPoints = {hrp.Position}
                         local ignoreList = {speaker.Character, char}
-                        local obscuring = #cam:GetPartsObscuringTarget(castPoints, ignoreList)
+                        local obscuring = #GetPartsObscuringTarget(cam, castPoints, ignoreList)
                         if obscuring > 0 then
                             continue
                         end
@@ -2020,4 +2024,4 @@ RunService.RenderStepped:Connect(function()
     end
 end)
 
-Window:Notify("🎄🎄Nyxen Hub", "Скрипт загружен! v3.30", "success", 4)
+Window:Notify("🎄🎄Nyxen Hub", "Скрипт загружен! v4.30", "success", 4)
