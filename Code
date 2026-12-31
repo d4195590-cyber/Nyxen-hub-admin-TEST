@@ -1305,7 +1305,7 @@ HelpTab:CreateToggle("Плавное падение", false, function(v)
             if not hum or not hrp then return end
             if hum.FloorMaterial == Enum.Material.Air then
                 airTime += dt
-                if airTime > 2 then
+                if airTime > 1 then
                     local vel = hrp.AssemblyLinearVelocity
                     hrp.AssemblyLinearVelocity = Vector3.new(vel.X, vel.Y * 0.9, vel.Z)
                 end
@@ -1451,8 +1451,7 @@ HelpTab:CreateToggle("Анти-Войд", false, function(v)
             local hrp = getHRP()
             if not hrp then return end
             if hrp.Position.Y <= destroyY + 25 then
-                local vel = hrp.AssemblyLinearVelocity
-                hrp.AssemblyLinearVelocity = Vector3.new(vel.X, vel.Y + 250, vel.Z)
+                hrp.AssemblyLinearVelocity = Vector3.new(0, 500, 0)
             end
         end)
     else
