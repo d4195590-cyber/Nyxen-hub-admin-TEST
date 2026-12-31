@@ -1823,6 +1823,7 @@ local SilentAimSettings = {
     MultiTarget = false
 }
 
+local Camera = workspace.CurrentCamera
 local GetPlayers = Players.GetPlayers
 local WorldToScreen = Camera.WorldToScreenPoint
 local WorldToViewportPoint = Camera.WorldToViewportPoint
@@ -1850,13 +1851,9 @@ end
 local function IsPlayerVisible(Player)
     local PlayerCharacter = Player.Character
     local LocalPlayerCharacter = speaker.Character
-    if not (PlayerCharacter and LocalPlayerCharacter) then 
-        return false 
-    end
+    if not (PlayerCharacter and LocalPlayerCharacter) then return false end
     local PlayerRoot = FindFirstChild(PlayerCharacter, "HumanoidRootPart")
-    if not PlayerRoot then 
-        return false 
-    end
+    if not PlayerRoot then return false end
     local CastPoints = {PlayerRoot.Position}
     local IgnoreList = {LocalPlayerCharacter, PlayerCharacter}
     local ObscuringObjects = #GetPartsObscuringTarget(Camera, CastPoints, IgnoreList)
@@ -1867,28 +1864,18 @@ local function getClosestPlayer()
     local Closest = nil
     local DistanceToMouse = math.huge
     for _, Player in pairs(GetPlayers(Players)) do
-        if Player == speaker then 
-            continue 
-        end
+        if Player == speaker then continue end
         if SilentAimSettings.TeamCheck and Player.Team and speaker.Team and Player.Team == speaker.Team then
             continue
         end
         local Character = Player.Character
-        if not Character then 
-            continue 
-        end
-        if SilentAimSettings.VisibleCheck and not IsPlayerVisible(Player) then 
-            continue 
-        end
+        if not Character then continue end
+        if SilentAimSettings.VisibleCheck and not IsPlayerVisible(Player) then continue end
         local HumanoidRootPart = FindFirstChild(Character, "HumanoidRootPart")
         local Humanoid = FindFirstChild(Character, "Humanoid")
-        if not HumanoidRootPart or not Humanoid or Humanoid.Health <= 0 then 
-            continue 
-        end
+        if not HumanoidRootPart or not Humanoid or Humanoid.Health <= 0 then continue end
         local ScreenPosition, OnScreen = getPositionOnScreen(HumanoidRootPart.Position)
-        if not OnScreen then 
-            continue 
-        end
+        if not OnScreen then continue end
         local Distance = (getMousePosition() - ScreenPosition).Magnitude
         if Distance <= SilentAimSettings.FOVRadius and Distance < DistanceToMouse then
             local targetPart
@@ -1911,20 +1898,15 @@ local function getAllValidTargets()
     for _, Player in pairs(GetPlayers(Players)) do
         if Player == speaker then continue end
         if SilentAimSettings.TeamCheck and Player.Team and speaker.Team and Player.Team == speaker.Team then continue end
-        
         local Character = Player.Character
         if not Character then continue end
         if SilentAimSettings.VisibleCheck and not IsPlayerVisible(Player) then continue end
-        
         local Humanoid = FindFirstChild(Character, "Humanoid")
         if not Humanoid or Humanoid.Health <= 0 then continue end
-        
         local ScreenPosition, OnScreen = getPositionOnScreen(Character[ValidTargetParts[1]].Position)
         if not OnScreen then continue end
-        
         local Distance = (getMousePosition() - ScreenPosition).Magnitude
         if Distance > SilentAimSettings.FOVRadius then continue end
-        
         local targetPart
         if SilentAimSettings.TargetPart == "Random" then
             targetPart = Character[ValidTargetParts[math.random(1, #ValidTargetParts)]]
@@ -1942,36 +1924,121 @@ local function getDirection(Origin, Position)
     return (Position - Origin).Unit * 1000
 end
 
-function CalculateChance(Percentage)
+local function CalculateChance(Percentage)
     Percentage = math.floor(Percentage)
     local chance = math.random(0, 100) / 100
     return chance <= Percentage / 100
 end
 
--- ============ ОТРИСОВКА FOV ============
+-- ============ ОТРИСОВКА FOV (С ЗАЩИТОЙ) ============
 
-local fov_circle = Drawing.new("Circle")
-fov_circle.Thickness = 1
-fov_circle.NumSides = 100
-fov_circle.Radius = SilentAimSettings.FOVRadius
-fov_circle.Filled = false
-fov_circle.Visible = SilentAimSettings.FOVVisible
-fov_circle.ZIndex = 999
-fov_circle.Transparency = 0.3
-fov_circle.Color = Color3.fromRGB(54, 57, 241)
+local fov_circle = nil
+local mouse_box = nil
 
-local mouse_box = Drawing.new("Square")
-mouse_box.Visible = false 
-mouse_box.ZIndex = 999 
-mouse_box.Color = Color3.fromRGB(54, 57, 241)
-mouse_box.Thickness = 2 
-mouse_box.Size = Vector2.new(10, 10)
-mouse_box.Filled = true
+pcall(function()
+    if Drawing then
+        fov_circle = Drawing.new("Circle")
+        fov_circle.Thickness = 1
+        fov_circle.NumSides = 100
+        fov_circle.Radius = SilentAimSettings.FOVRadius
+        fov_circle.Filled = false
+        fov_circle.Visible = false
+        fov_circle.ZIndex = 999
+        fov_circle.Transparency = 0.3
+        fov_circle.Color = Color3.fromRGB(54, 57, 241)
 
--- ============ ХУК НА __namecall (АНТИ КИК + SILENT AIM) ============
+        mouse_box = Drawing.new("Square")
+        mouse_box.Visible = false 
+        mouse_box.ZIndex = 999 
+        mouse_box.Color = Color3.fromRGB(54, 57, 241)
+        mouse_box.Thickness = 2 
+        mouse_box.Size = Vector2.new(10, 10)
+        mouse_box.Filled = true
+    end
+end)
 
-local oldNamecall
-local namecallOk, namecallErr = pcall(function()
+-- ============ UI ЭЛЕМЕНТЫ (СОЗДАЮТСЯ ПЕРВЫМИ!) ============
+
+SilentAimTab:CreateLabel("🎯 Silent Aim Settings")
+
+SilentAimTab:CreateToggle("Включить Silent Aim", false, function(v)
+    SilentAimSettings.Enabled = v
+    if v then
+        notify("Silent Aim", "Включён", "success")
+    else
+        notify("Silent Aim", "Выключен", "warn")
+    end
+end)
+
+SilentAimTab:CreateToggle("Проверка команды", false, function(v)
+    SilentAimSettings.TeamCheck = v
+end)
+
+SilentAimTab:CreateToggle("Проверка видимости", false, function(v)
+    SilentAimSettings.VisibleCheck = v
+end)
+
+SilentAimTab:CreateToggle("Показывать цель", false, function(v)
+    SilentAimSettings.ShowSilentAimTarget = v
+end)
+
+SilentAimTab:CreateToggle("Предсказание движения", false, function(v)
+    SilentAimSettings.MouseHitPrediction = v
+end)
+
+SilentAimTab:CreateToggle("Мульти-цель", false, function(v)
+    SilentAimSettings.MultiTarget = v
+end)
+
+SilentAimTab:CreateToggle("FOV от центра экрана", false, function(v)
+    SilentAimSettings.FOVFromCenter = v
+end)
+
+SilentAimTab:CreateToggle("Показать FOV круг", false, function(v)
+    SilentAimSettings.FOVVisible = v
+    if fov_circle then fov_circle.Visible = v end
+end)
+
+SilentAimTab:CreateDropdown("Метод", {
+    "Raycast",
+    "FindPartOnRay",
+    "FindPartOnRayWithWhitelist",
+    "FindPartOnRayWithIgnoreList",
+    "Mouse.Hit/Target"
+}, function(v)
+    SilentAimSettings.SilentAimMethod = v
+    notify("Silent Aim", "Метод: " .. v, "info")
+end)
+
+SilentAimTab:CreateDropdown("Часть тела", {
+    "Head",
+    "HumanoidRootPart",
+    "Torso",
+    "Random"
+}, function(v)
+    SilentAimSettings.TargetPart = v
+    notify("Silent Aim", "Цель: " .. v, "info")
+end)
+
+SilentAimTab:CreateSlider("Размер FOV", 10, 2000, 130, function(v)
+    SilentAimSettings.FOVRadius = v
+    if fov_circle then fov_circle.Radius = v end
+end)
+
+SilentAimTab:CreateSlider("Шанс попадания %", 0, 100, 100, function(v)
+    SilentAimSettings.HitChance = v
+end)
+
+SilentAimTab:CreateSlider("Предсказание (amount)", 0, 1, 0.165, function(v)
+    SilentAimSettings.MouseHitPredictionAmount = v
+end)
+
+-- ============ ХУК НА __namecall (С ЗАЩИТОЙ) ============
+
+pcall(function()
+    if not hookmetamethod or not newcclosure then return end
+    
+    local oldNamecall
     oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(...)
         local Method = getnamecallmethod()
         local Arguments = {...}
@@ -2046,15 +2113,13 @@ local namecallOk, namecallErr = pcall(function()
     end))
 end)
 
-if not namecallOk then
-    notify("Silent Aim", "hookmetamethod недоступен: " .. tostring(namecallErr), "error")
-end
+-- ============ ХУК НА __index (С ЗАЩИТОЙ) ============
 
--- ============ ХУК НА __index ============
--- ============ ХУК НА __index ============
-
-local oldIndex
-local indexOk, indexErr = pcall(function()
+pcall(function()
+    if not hookmetamethod or not newcclosure then return end
+    local Mouse = speaker:GetMouse()
+    
+    local oldIndex
     oldIndex = hookmetamethod(game, "__index", newcclosure(function(self, Index)
         if self == Mouse and not checkcaller() and SilentAimSettings.Enabled and SilentAimSettings.SilentAimMethod == "Mouse.Hit/Target" then
             local target = nil
@@ -2085,96 +2150,16 @@ local indexOk, indexErr = pcall(function()
     end))
 end)
 
-if not indexOk then
-    notify("Silent Aim", "__index hook недоступен: " .. tostring(indexErr), "error")
-end
-
--- ============ UI ЭЛЕМЕНТЫ ============
-
-SilentAimTab:CreateLabel("🎯 Silent Aim Settings")
-
-SilentAimTab:CreateToggle("Включить Silent Aim", false, function(v)
-    SilentAimSettings.Enabled = v
-    if v then
-        notify("Silent Aim", "Включён", "success")
-    else
-        notify("Silent Aim", "Выключен", "warn")
-    end
-end)
-
-SilentAimTab:CreateToggle("Проверка команды", false, function(v)
-    SilentAimSettings.TeamCheck = v
-end)
-
-SilentAimTab:CreateToggle("Проверка видимости", false, function(v)
-    SilentAimSettings.VisibleCheck = v
-end)
-
-SilentAimTab:CreateToggle("Показывать цель", false, function(v)
-    SilentAimSettings.ShowSilentAimTarget = v
-end)
-
-SilentAimTab:CreateToggle("Предсказание движения", false, function(v)
-    SilentAimSettings.MouseHitPrediction = v
-end)
-
-SilentAimTab:CreateToggle("Мульти-цель", false, function(v)
-    SilentAimSettings.MultiTarget = v
-end)
-
-SilentAimTab:CreateToggle("FOV от центра экрана", false, function(v)
-    SilentAimSettings.FOVFromCenter = v
-end)
-
-SilentAimTab:CreateToggle("Показать FOV круг", false, function(v)
-    SilentAimSettings.FOVVisible = v
-    fov_circle.Visible = v
-end)
-
-SilentAimTab:CreateDropdown("Метод", {
-    "Raycast",
-    "FindPartOnRay",
-    "FindPartOnRayWithWhitelist",
-    "FindPartOnRayWithIgnoreList",
-    "Mouse.Hit/Target"
-}, function(v)
-    SilentAimSettings.SilentAimMethod = v
-    notify("Silent Aim", "Метод: " .. v, "info")
-end)
-
-SilentAimTab:CreateDropdown("Часть тела", {
-    "Head",
-    "HumanoidRootPart",
-    "Torso",
-    "Random"
-}, function(v)
-    SilentAimSettings.TargetPart = v
-    notify("Silent Aim", "Цель: " .. v, "info")
-end)
-
-SilentAimTab:CreateSlider("Размер FOV", 10, 2000, 130, function(v)
-    SilentAimSettings.FOVRadius = v
-    fov_circle.Radius = v
-end)
-
-SilentAimTab:CreateSlider("Шанс попадания %", 0, 100, 100, function(v)
-    SilentAimSettings.HitChance = v
-end)
-
-SilentAimTab:CreateSlider("Предсказание (amount)", 0, 1, 0.165, function(v)
-    SilentAimSettings.MouseHitPredictionAmount = v
-end)
-
 -- ============ ОТРИСОВКА В РЕАЛЬНОМ ВРЕМЕНИ ============
 
 RunService.RenderStepped:Connect(function()
-    if SilentAimSettings.FOVVisible then
+    if fov_circle and SilentAimSettings.FOVVisible then
         local mousePos = getMousePosition()
         fov_circle.Position = mousePos
         fov_circle.Radius = SilentAimSettings.FOVRadius
     end
     
-    if SilentAimSettings.Enabled and SilentAimSettings.ShowSilentAimTarget then
+    if mouse_box and SilentAimSettings.Enabled and SilentAimSettings.ShowSilentAimTarget then
         local target = getClosestPlayer()
         if target then
             local RootToViewportPoint, IsOnScreen = WorldToViewportPoint(Camera, target.Position)
@@ -2185,7 +2170,7 @@ RunService.RenderStepped:Connect(function()
         else
             mouse_box.Visible = false
         end
-    else
+    elseif mouse_box then
         mouse_box.Visible = false
     end
 end)
