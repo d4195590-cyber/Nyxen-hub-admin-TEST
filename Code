@@ -27,6 +27,7 @@ local state = {
     slowFall = false, antiRagdoll = false, autoJump = false,
     deathTP = false, antiVoid = false, wallClimb = false,
     antiTP = false, clickPoint = false,
+    hitboxTeamCheck = false,
 }
 
 local _internalTP = false
@@ -555,8 +556,14 @@ MainTab:CreateToggle("Активировать экипированный тул
 end)
 
 local hitboxSize = 5
-local hitboxOriginal = setmetatable({}, { __mode = "k" })
+local hitboxData = setmetatable({}, { __mode = "k" })
 local hitboxBoundPlayers = setmetatable({}, { __mode = "k" })
+
+local function isHitboxTeammate(plr)
+    if not state.hitboxTeamCheck then return false end
+    if not plr.Team or not speaker.Team then return false end
+    return plr.Team == speaker.Team
+end
 
 local function applyHitbox(plr)
     if plr == speaker then return end
@@ -564,10 +571,40 @@ local function applyHitbox(plr)
     if not char then return end
     local hrp = char:FindFirstChild("HumanoidRootPart")
     if not hrp then return end
-    if not hitboxOriginal[hrp] then
-        hitboxOriginal[hrp] = hrp.Size
+
+    if isHitboxTeammate(plr) then
+        
+        if hitboxData[hrp] then
+            local d = hitboxData[hrp]
+            hrp.Size = d.Size
+            hrp.Transparency = d.Transparency
+            hrp.Color = d.Color
+            hrp.Material = d.Material
+            hrp.CanCollide = d.CanCollide
+            hrp.CanTouch = d.CanTouch
+            hitboxData[hrp] = nil
+        end
+        return
     end
+
+    if not hitboxData[hrp] then
+        hitboxData[hrp] = {
+            Size = hrp.Size,
+            Transparency = hrp.Transparency,
+            Color = hrp.Color,
+            Material = hrp.Material,
+            CanCollide = hrp.CanCollide,
+            CanTouch = hrp.CanTouch,
+        }
+    end
+
     hrp.Size = Vector3.new(hitboxSize, hitboxSize, hitboxSize)
+    hrp.Transparency = 0.65
+    hrp.Color = Color3.fromRGB(255, 40, 40)
+    hrp.Material = Enum.Material.Neon
+    hrp.CanCollide = false
+    hrp.CanTouch = false
+    hrp.CastShadow = false
 end
 
 local function resetHitbox(plr)
@@ -575,9 +612,15 @@ local function resetHitbox(plr)
     if not char then return end
     local hrp = char:FindFirstChild("HumanoidRootPart")
     if not hrp then return end
-    if hitboxOriginal[hrp] then
-        hrp.Size = hitboxOriginal[hrp]
-        hitboxOriginal[hrp] = nil
+    if hitboxData[hrp] then
+        local d = hitboxData[hrp]
+        hrp.Size = d.Size
+        hrp.Transparency = d.Transparency
+        hrp.Color = d.Color
+        hrp.Material = d.Material
+        hrp.CanCollide = d.CanCollide
+        hrp.CanTouch = d.CanTouch
+        hitboxData[hrp] = nil
     end
 end
 
@@ -592,23 +635,6 @@ local function bindPlayerHitbox(plr)
     end)
 end
 
-MainTab:CreateInput("Размер хитбокса (по умолчанию 5)...", function(text)
-    local n = tonumber(text)
-    if n and n > 0 then
-        hitboxSize = n
-        if state.hitbox then
-            for _, plr in ipairs(Players:GetPlayers()) do
-                if plr ~= speaker then
-                    local hrp = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
-                    if hrp then
-                        hrp.Size = Vector3.new(hitboxSize, hitboxSize, hitboxSize)
-                    end
-                end
-            end
-        end
-    end
-end)
-
 MainTab:CreateToggle("Увеличение хитбоксов игроков", false, function(v)
     state.hitbox = v
     if v then
@@ -618,12 +644,54 @@ MainTab:CreateToggle("Увеличение хитбоксов игроков", f
         bind("hitboxJoin", Players.PlayerAdded, function(plr)
             if state.hitbox then bindPlayerHitbox(plr) end
         end)
+        notify("Хитбокс", "Включён, размер: " .. hitboxSize, "success")
     else
         unbind("hitboxJoin")
         for _, plr in ipairs(Players:GetPlayers()) do
             resetHitbox(plr)
         end
-        table.clear(hitboxOriginal)
+        table.clear(hitboxData)
+        notify("Хитбокс", "Выключен", "warn")
+    end
+end)
+
+MainTab:CreateToggle("Проверка команды хитбоксов", false, function(v)
+    state.hitboxTeamCheck = v
+    if state.hitbox then
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if plr ~= speaker then
+                if isHitboxTeammate(plr) then
+                    resetHitbox(plr)
+                else
+                    applyHitbox(plr)
+                end
+            end
+        end
+    end
+    if v then
+        notify("Хитбокс", "Тиммейты игнорируются", "info")
+    else
+        notify("Хитбокс", "Проверка команды выключена", "info")
+    end
+end)
+
+MainTab:CreateInput("Размер хитбокса (по умолчанию 5)...", function(text)
+    local n = tonumber(text)
+    if n and n > 0 then
+        hitboxSize = n
+        if state.hitbox then
+            for _, plr in ipairs(Players:GetPlayers()) do
+                if plr ~= speaker and not isHitboxTeammate(plr) then
+                    local hrp = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+                    if hrp then
+                        hrp.Size = Vector3.new(hitboxSize, hitboxSize, hitboxSize)
+                    end
+                end
+            end
+        end
+        notify("Хитбокс", "Размер: " .. n, "success")
+    else
+        notify("Хитбокс", "Введи число больше 0", "warn")
     end
 end)
 
@@ -664,14 +732,27 @@ local function invisEnable()
         cam.CameraSubject = invisPart
     end
 
+    -- низ
     _internalTP = true
-    hrp.Anchored = true
     hrp.CFrame = CFrame.new(hrp.Position.X, hrp.Position.Y - 28, hrp.Position.Z)
     hrp.AssemblyLinearVelocity = Vector3.zero
     hrp.AssemblyAngularVelocity = Vector3.zero
     _internalTP = false
 
     invisActive = true
+    local anchorReady = false
+
+    task.delay(1, function()
+        if invisActive and state.invis then
+            local h = getHRP()
+            if h then
+                _internalTP = true
+                h.Anchored = true
+                _internalTP = false
+            end
+            anchorReady = true
+        end
+    end)
 
     bind("invisMove", RunService.Heartbeat, function(dt)
         if not invisActive or not invisPart then return end
@@ -680,7 +761,8 @@ local function invisEnable()
         if not hum2 then return end
 
         local hrp2 = char2:FindFirstChild("HumanoidRootPart")
-        if hrp2 and not hrp2.Anchored then
+        
+        if hrp2 and anchorReady and not hrp2.Anchored then
             hrp2.Anchored = true
         end
 
