@@ -1971,109 +1971,123 @@ mouse_box.Filled = true
 -- ============ ХУК НА __namecall (АНТИ КИК + SILENT AIM) ============
 
 local oldNamecall
-oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(...)
-    local Method = getnamecallmethod()
-    local Arguments = {...}
-    local self = Arguments[1]
-    
-    -- АНТИ КИК
-    if state.antiKick and Method == "Kick" then
-        local ok, isP = pcall(function() return self:IsA("Player") end)
-        if ok and isP and not checkcaller() then
-            return nil
-        end
-    end
-    
-    -- SILENT AIM
-    local chance = CalculateChance(SilentAimSettings.HitChance)
-    
-    if SilentAimSettings.Enabled and self == workspace and not checkcaller() and chance then
-        local target = nil
+local namecallOk, namecallErr = pcall(function()
+    oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(...)
+        local Method = getnamecallmethod()
+        local Arguments = {...}
+        local self = Arguments[1]
         
-        if SilentAimSettings.MultiTarget then
-            local targets = getAllValidTargets()
-            if #targets > 0 then
-                target = targets[math.random(1, #targets)]
-            end
-        else
-            target = getClosestPlayer()
-        end
-        
-        if target then
-            if Method == "Raycast" then
-                if #Arguments >= 3 then
-                    local Origin = Arguments[2]
-                    local Direction = getDirection(Origin, target.Position)
-                    Arguments[3] = Direction
-                    return oldNamecall(unpack(Arguments))
-                end
-            elseif Method == "FindPartOnRay" or Method == "findPartOnRay" then
-                if #Arguments >= 2 then
-                    local A_Ray = Arguments[2]
-                    if A_Ray and typeof(A_Ray) == "Ray" then
-                        local Origin = A_Ray.Origin
-                        local Direction = getDirection(Origin, target.Position)
-                        Arguments[2] = Ray.new(Origin, Direction)
-                        return oldNamecall(unpack(Arguments))
-                    end
-                end
-            elseif Method == "FindPartOnRayWithWhitelist" then
-                if #Arguments >= 2 then
-                    local A_Ray = Arguments[2]
-                    if A_Ray and typeof(A_Ray) == "Ray" then
-                        local Origin = A_Ray.Origin
-                        local Direction = getDirection(Origin, target.Position)
-                        Arguments[2] = Ray.new(Origin, Direction)
-                        return oldNamecall(unpack(Arguments))
-                    end
-                end
-            elseif Method == "FindPartOnRayWithIgnoreList" then
-                if #Arguments >= 2 then
-                    local A_Ray = Arguments[2]
-                    if A_Ray and typeof(A_Ray) == "Ray" then
-                        local Origin = A_Ray.Origin
-                        local Direction = getDirection(Origin, target.Position)
-                        Arguments[2] = Ray.new(Origin, Direction)
-                        return oldNamecall(unpack(Arguments))
-                    end
-                end
+        -- АНТИ КИК
+        if state.antiKick and Method == "Kick" then
+            local ok, isP = pcall(function() return self:IsA("Player") end)
+            if ok and isP and not checkcaller() then
+                return nil
             end
         end
-    end
-    
-    return oldNamecall(...)
-end))
+        
+        -- SILENT AIM
+        local chance = CalculateChance(SilentAimSettings.HitChance)
+        
+        if SilentAimSettings.Enabled and self == workspace and not checkcaller() and chance then
+            local target = nil
+            
+            if SilentAimSettings.MultiTarget then
+                local targets = getAllValidTargets()
+                if #targets > 0 then
+                    target = targets[math.random(1, #targets)]
+                end
+            else
+                target = getClosestPlayer()
+            end
+            
+            if target then
+                if Method == "Raycast" then
+                    if #Arguments >= 3 then
+                        local Origin = Arguments[2]
+                        local Direction = getDirection(Origin, target.Position)
+                        Arguments[3] = Direction
+                        return oldNamecall(unpack(Arguments))
+                    end
+                elseif Method == "FindPartOnRay" or Method == "findPartOnRay" then
+                    if #Arguments >= 2 then
+                        local A_Ray = Arguments[2]
+                        if A_Ray and typeof(A_Ray) == "Ray" then
+                            local Origin = A_Ray.Origin
+                            local Direction = getDirection(Origin, target.Position)
+                            Arguments[2] = Ray.new(Origin, Direction)
+                            return oldNamecall(unpack(Arguments))
+                        end
+                    end
+                elseif Method == "FindPartOnRayWithWhitelist" then
+                    if #Arguments >= 2 then
+                        local A_Ray = Arguments[2]
+                        if A_Ray and typeof(A_Ray) == "Ray" then
+                            local Origin = A_Ray.Origin
+                            local Direction = getDirection(Origin, target.Position)
+                            Arguments[2] = Ray.new(Origin, Direction)
+                            return oldNamecall(unpack(Arguments))
+                        end
+                    end
+                elseif Method == "FindPartOnRayWithIgnoreList" then
+                    if #Arguments >= 2 then
+                        local A_Ray = Arguments[2]
+                        if A_Ray and typeof(A_Ray) == "Ray" then
+                            local Origin = A_Ray.Origin
+                            local Direction = getDirection(Origin, target.Position)
+                            Arguments[2] = Ray.new(Origin, Direction)
+                            return oldNamecall(unpack(Arguments))
+                        end
+                    end
+                end
+            end
+        end
+        
+        return oldNamecall(...)
+    end))
+end)
 
+if not namecallOk then
+    notify("Silent Aim", "hookmetamethod недоступен: " .. tostring(namecallErr), "error")
+end
+
+-- ============ ХУК НА __index ============
 -- ============ ХУК НА __index ============
 
 local oldIndex
-oldIndex = hookmetamethod(game, "__index", newcclosure(function(self, Index)
-    if self == Mouse and not checkcaller() and SilentAimSettings.Enabled and SilentAimSettings.SilentAimMethod == "Mouse.Hit/Target" then
-        local target = nil
-        
-        if SilentAimSettings.MultiTarget then
-            local targets = getAllValidTargets()
-            if #targets > 0 then
-                target = targets[math.random(1, #targets)]
+local indexOk, indexErr = pcall(function()
+    oldIndex = hookmetamethod(game, "__index", newcclosure(function(self, Index)
+        if self == Mouse and not checkcaller() and SilentAimSettings.Enabled and SilentAimSettings.SilentAimMethod == "Mouse.Hit/Target" then
+            local target = nil
+            
+            if SilentAimSettings.MultiTarget then
+                local targets = getAllValidTargets()
+                if #targets > 0 then
+                    target = targets[math.random(1, #targets)]
+                end
+            else
+                target = getClosestPlayer()
             end
-        else
-            target = getClosestPlayer()
-        end
-        
-        if target then
-            if Index == "Target" or Index == "target" then
-                return target
-            elseif Index == "Hit" or Index == "hit" then
-                if SilentAimSettings.MouseHitPrediction then
-                    return target.CFrame + (target.Velocity * SilentAimSettings.MouseHitPredictionAmount)
-                else
-                    return target.CFrame
+            
+            if target then
+                if Index == "Target" or Index == "target" then
+                    return target
+                elseif Index == "Hit" or Index == "hit" then
+                    if SilentAimSettings.MouseHitPrediction then
+                        local vel = target.AssemblyLinearVelocity or Vector3.zero
+                        return target.CFrame + (vel * SilentAimSettings.MouseHitPredictionAmount)
+                    else
+                        return target.CFrame
+                    end
                 end
             end
         end
-    end
-    return oldIndex(self, Index)
-end))
+        return oldIndex(self, Index)
+    end))
+end)
+
+if not indexOk then
+    notify("Silent Aim", "__index hook недоступен: " .. tostring(indexErr), "error")
+end
 
 -- ============ UI ЭЛЕМЕНТЫ ============
 
