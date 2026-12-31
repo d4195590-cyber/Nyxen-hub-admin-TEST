@@ -1828,62 +1828,62 @@ if Drawing then
 end
 
 local function getSilentAimTarget()
-    local ok, target = pcall(function()
-        local cam = workspace.CurrentCamera
-        if not cam then return nil end
-        local center = Vector2.new(cam.ViewportSize.X / 2, cam.ViewportSize.Y / 2)
-        local myTeam = speaker.Team
-        local best, bestDist = nil, silentAimFOV
+    local cam = workspace.CurrentCamera
+    if not cam then return nil end
 
-        for _, plr in ipairs(Players:GetPlayers()) do
-            if plr ~= speaker then
-                local char = plr.Character
-                if char then
-                    local head = char:FindFirstChild("Head")
-                    local hum = char:FindFirstChildOfClass("Humanoid")
-                    if head and hum and hum.Health > 0 then
-                        local skip = false
-                        if silentAimTeamCheck and myTeam and plr.Team == myTeam then
-                            skip = true
-                        end
-                        if not skip then
-                            local ok2, screenPos, onScreen = pcall(function()
-                                return cam:WorldToViewportPoint(head.Position)
-                            end)
-                            if ok2 and onScreen and screenPos.Z > 0 then
-                                local dist = (Vector2.new(screenPos.X, screenPos.Y) - center).Magnitude
-                                if dist <= bestDist then
-                                    if silentAimVisibilityCheck then
-                                        local origin = cam.CFrame.Position
-                                        local params = RaycastParams.new()
-                                        params.FilterType = Enum.RaycastFilterType.Exclude
-                                        if speaker.Character then
-                                            params.FilterDescendantsInstances = {speaker.Character}
-                                        end
-                                        _inOurRaycast = true
-                                        local okR, res = pcall(function()
-                                           return workspace:Raycast(origin, (head.Position - origin), params)
-                                          end)
-                                          _inOurRaycast = false
-                                          if okR and res and res.Instance and not res.Instance:IsDescendantOf(char) then
-                                             skip = true
-                                        end
-                                    end
-                                    if not skip then
-                                        bestDist = dist
-                                        best = head
-                                    end
-                                end
-                            end
+    local center
+    if fovCenter then
+        center = Vector2.new(cam.ViewportSize.X / 2, cam.ViewportSize.Y / 2)
+    else
+        center = UIS:GetMouseLocation()
+    end
+
+    local myTeam = speaker.Team
+    local best, bestDist = nil, silentAimFOV
+
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= speaker then
+            local char = plr.Character
+            if char then
+                local hum = char:FindFirstChildOfClass("Humanoid")
+                local hrp = char:FindFirstChild("HumanoidRootPart")
+
+                if hum and hrp and hum.Health > 0 then
+                    -- Проверка команды
+                    if silentAimTeamCheck and myTeam and plr.Team == myTeam then
+                        continue
+                    end
+
+                    -- на экране
+                    local screenPos, onScreen = cam:WorldToViewportPoint(hrp.Position)
+                    if not onScreen or screenPos.Z <= 0 then
+                        continue
+                    end
+
+                    -- в фов
+                    local dist = (Vector2.new(screenPos.X, screenPos.Y) - center).Magnitude
+                    if dist > bestDist then
+                        continue
+                    end
+
+                    -- вид.
+                    if silentAimVisibilityCheck then
+                        local castPoints = {hrp.Position}
+                        local ignoreList = {speaker.Character, char}
+                        local obscuring = #cam:GetPartsObscuringTarget(castPoints, ignoreList)
+                        if obscuring > 0 then
+                            continue
                         end
                     end
+
+                    bestDist = dist
+                    best = hrp
                 end
             end
         end
-        return best
-    end)
-    if ok then return target end
-    return nil
+    end
+
+    return best
 end
 
 local function installNamecallHook()
@@ -2020,4 +2020,4 @@ RunService.RenderStepped:Connect(function()
     end
 end)
 
-Window:Notify("🎄🎄Nyxen Hub", "Скрипт загружен! v3.20", "success", 4)
+Window:Notify("🎄🎄Nyxen Hub", "Скрипт загружен! v3.30", "success", 4)
