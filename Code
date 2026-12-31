@@ -1861,10 +1861,12 @@ local function getSilentAimTarget()
                                             params.FilterDescendantsInstances = {speaker.Character}
                                         end
                                         _inOurRaycast = true
-                                        local res = workspace:Raycast(origin, (head.Position - origin), params)
-                                        _inOurRaycast = false
-                                        if res and res.Instance and not res.Instance:IsDescendantOf(char) then
-                                            skip = true
+                                        local okR, res = pcall(function()
+                                           return workspace:Raycast(origin, (head.Position - origin), params)
+                                          end)
+                                          _inOurRaycast = false
+                                          if okR and res and res.Instance and not res.Instance:IsDescendantOf(char) then
+                                             skip = true
                                         end
                                     end
                                     if not skip then
@@ -1891,72 +1893,35 @@ local function installNamecallHook()
     end
 
     local old
-    local ok, err = pcall(function()
-        old = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
-            local method = getnamecallmethod()
+    old = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
+        local method = getnamecallmethod()
 
-            if state.antiKick and self == speaker and method == "Kick" then
-                return
-            end
+        -- анти кик
+        if state.antiKick and method == "Kick" then
+            local ok, isP = pcall(function() return self:IsA("Player") end)
+            if ok and isP then return nil end
+        end
 
-            local args = table.pack(...)
-
-            if silentAimEnabled and method == "Raycast" and not _inOurRaycast then
-                local ok2, result = pcall(function()
-                    if type(checkcaller) == "function" then
-                        local okc, iscall = pcall(checkcaller)
-                        if okc and iscall then
-                            if type(old) == "function" then
-                                return old(self, table.unpack(args, 1, args.n))
-                            end
-                            return
-                        end
-                    end
-
-                    local target = getSilentAimTarget()
-                    if not target then
-                        if type(old) == "function" then
-                            return old(self, table.unpack(args, 1, args.n))
-                        end
-                        return
-                    end
-
-                    local origin = args[2]
-                    local direction = args[3]
-                    if typeof(origin) ~= "Vector3" or typeof(direction) ~= "Vector3" then
-                        if type(old) == "function" then
-                            return old(self, table.unpack(args, 1, args.n))
-                        end
-                        return
-                    end
-
-                    local mag = direction.Magnitude
-                    if mag < 1 then mag = 1000 end
-                    args[3] = (target.Position - origin).Unit * mag
-
-                    if type(old) == "function" then
+        -- ус
+        if silentAimEnabled and method == "Raycast" and not _inOurRaycast then
+            if not checkcaller() then
+                local target = getSilentAimTarget()
+                if target then
+                    local args = table.pack(...)
+                    local origin = args[1]
+                    local direction = args[2]
+                    if typeof(origin) == "Vector3" and typeof(direction) == "Vector3" then
+                        local mag = direction.Magnitude
+                        if mag < 1 then mag = 1000 end
+                        args[2] = (target.Position - origin).Unit * mag
                         return old(self, table.unpack(args, 1, args.n))
                     end
-                end)
-
-                if ok2 then
-                    return result
                 end
-                if type(old) == "function" then
-                    return old(self, table.unpack(args, 1, args.n))
-                end
-                return
             end
+        end
 
-            if type(old) == "function" then
-                return old(self, table.unpack(args, 1, args.n))
-            end
-        end))
-    end)
-
-    if not ok or type(old) ~= "function" then
-        return false, "hook failed: " .. tostring(old or err)
-    end
+        return old(self, ...)
+    end))
 
     origNamecall = old
     namecallHookInstalled = true
@@ -2055,4 +2020,4 @@ RunService.RenderStepped:Connect(function()
     end
 end)
 
-Window:Notify("🎄🎄Nyxen Hub", "Скрипт загружен! v3.0", "success", 4)
+Window:Notify("🎄🎄Nyxen Hub", "Скрипт загружен! v3.20", "success", 4)
