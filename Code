@@ -1443,7 +1443,7 @@ end)
 
 local destroyY = workspace.FallenPartsDestroyHeight
 
-HelpTab:CreateToggle("Анти-Войд", false, function(v)
+HelpTab:CreateToggle("Анти-Войд(пока что не работает)", false, function(v)
     state.antiVoid = v
     if v then
         bind("antiVoid", RunService.Stepped, function()
@@ -1886,7 +1886,7 @@ ScriptsTab:CreateButton("Скрипт на универсальный аим б�
     runOnce("aim", "https://raw.githubusercontent.com/d4195590-cyber/Aim-universal/refs/heads/main/Code%20aim")
 end)
 
--- ============ SILENT AIM НАСТРОЙКИ ============
+-- аим нач.
 
 local SilentAimSettings = {
     Enabled = false,
@@ -1904,7 +1904,6 @@ local SilentAimSettings = {
     MultiTarget = false
 }
 
--- ВАЖНО: определяем переменные!
 local Camera = workspace.CurrentCamera
 local Mouse = speaker:GetMouse()
 
@@ -1917,11 +1916,8 @@ local GetMouseLocation = UIS.GetMouseLocation
 
 local ValidTargetParts = {"Head", "HumanoidRootPart", "Torso"}
 
--- Глобальные для Drawing (могут быть nil)
 local fov_circle = nil
 local mouse_box = nil
-
--- ============ ФУНКЦИИ (ТОЧНО как в оригинале) ============
 
 function CalculateChance(Percentage)
     Percentage = math.floor(Percentage)
@@ -2033,12 +2029,9 @@ local function getAllValidTargets()
     return targets
 end
 
--- ТОЧНО как в оригинале: * 1000
 local function getDirection(Origin, Position)
     return (Position - Origin).Unit * 1000
 end
-
--- ============ DRAWING (в pcall) ============
 
 local drawingOk, drawingErr = pcall(function()
     fov_circle = Drawing.new("Circle")
@@ -2063,8 +2056,6 @@ end)
 if not drawingOk then
     notify("Silent Aim", "Drawing недоступен", "warn")
 end
-
--- ============ ХУК __namecall (ТОЧНО как в оригинале) ============
 
 local namecallOk, namecallErr = pcall(function()
     local oldNamecall
@@ -2136,8 +2127,6 @@ if not namecallOk then
     notify("Silent Aim", "hookmetamethod __namecall недоступен", "warn")
 end
 
--- ============ ХУК __index (ТОЧНО как в оригинале) ============
-
 local indexOk, indexErr = pcall(function()
     local oldIndex
     oldIndex = hookmetamethod(game, "__index", newcclosure(function(self, Index)
@@ -2173,9 +2162,7 @@ if not indexOk then
     notify("Silent Aim", "__index hook недоступен", "warn")
 end
 
--- ============ UI ЭЛЕМЕНТЫ ============
-
-SilentAimTab:CreateLabel("🎯 Silent Aim Settings")
+SilentAimTab:CreateLabel(".")
 
 SilentAimTab:CreateToggle("Включить Silent Aim", false, function(v)
     SilentAimSettings.Enabled = v
@@ -2259,8 +2246,6 @@ end)
 SilentAimTab:CreateSlider("Предсказание (x0.001)", 0, 1000, 165, function(v)
     SilentAimSettings.MouseHitPredictionAmount = v / 1000
 end)
-
--- ============ ОТРИСОВКА ============
 
 RunService.RenderStepped:Connect(function()
     if fov_circle and SilentAimSettings.FOVVisible then
