@@ -1896,38 +1896,97 @@ local function installNamecallHook()
         return false, "hookmetamethod недоступен"
     end
 
-    local old
-    old = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
-        local method = getnamecallmethod()
+    local oldNamecall
+    oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(...)
+        local Method = getnamecallmethod()
+        local Arguments = {...}
+        local self = Arguments[1]
 
-        -- анти кик
-        if state.antiKick and method == "Kick" then
+        -- Анти кик
+        if state.antiKick and Method == "Kick" then
             local ok, isP = pcall(function() return self:IsA("Player") end)
             if ok and isP then return nil end
         end
 
-        -- ус
-        if silentAimEnabled and method == "Raycast" and not _inOurRaycast then
-            if not checkcaller() then
-                local target = getSilentAimTarget()
-                if target then
-                    local args = table.pack(...)
-                    local origin = args[1]
-                    local direction = args[2]
-                    if typeof(origin) == "Vector3" and typeof(direction) == "Vector3" then
-                        local mag = direction.Magnitude
-                        if mag < 1 then mag = 1000 end
-                        args[2] = (target.Position - origin).Unit * mag
-                        return old(self, table.unpack(args, 1, args.n))
+        -- Silent aim
+        if silentAimEnabled and self == workspace and not checkcaller() then
+            if Method == "Raycast" then
+                local cam = workspace.CurrentCamera
+                if not cam then
+                    return oldNamecall(...)
+                end
+
+                -- Поиск цели
+                local center
+                if fovCenter then
+                    center = Vector2.new(cam.ViewportSize.X / 2, cam.ViewportSize.Y / 2)
+                else
+                    center = UIS:GetMouseLocation()
+                end
+
+                local myTeam = speaker.Team
+                local best, bestDist = nil, silentAimFOV
+
+                -- Сохраняем ссылки через точку (не namecall!)
+                local WorldToViewportPoint = cam.WorldToViewportPoint
+                local GetPartsObscuringTarget = cam.GetPartsObscuringTarget
+
+                for _, plr in ipairs(Players:GetPlayers()) do
+                    if plr ~= speaker then
+                        local char = plr.Character
+                        if char then
+                            local hum = char:FindFirstChildOfClass("Humanoid")
+                            local hrp = char:FindFirstChild("HumanoidRootPart")
+
+                            if hum and hrp and hum.Health > 0 then
+                                -- Проверка команды
+                                if silentAimTeamCheck and myTeam and plr.Team == myTeam then
+                                    continue
+                                end
+
+                                -- На экране?
+                                local screenPos, onScreen = WorldToViewportPoint(cam, hrp.Position)
+                                if not onScreen or screenPos.Z <= 0 then
+                                    continue
+                                end
+
+                                -- В FOV?
+                                local dist = (Vector2.new(screenPos.X, screenPos.Y) - center).Magnitude
+                                if dist > bestDist then
+                                    continue
+                                end
+
+                                -- Проверка вид.
+                                if silentAimVisibilityCheck then
+                                    local castPoints = {hrp.Position}
+                                    local ignoreList = {speaker.Character, char}
+                                    local obscuring = #GetPartsObscuringTarget(cam, castPoints, ignoreList)
+                                    if obscuring > 0 then
+                                        continue
+                                    end
+                                end
+
+                                bestDist = dist
+                                best = hrp
+                            end
+                        end
                     end
+                end
+
+                -- подмена
+                if best and #Arguments >= 3 then
+                    local Origin = Arguments[2]
+                    local Direction = (best.Position - Origin).Unit * 1000
+                    Arguments[3] = Direction
+                    return oldNamecall(unpack(Arguments))
                 end
             end
         end
 
-        return old(self, ...)
+        return oldNamecall(...)
     end))
 
-    origNamecall = old
+    origNamecall = oldNamecall
     namecallHookInstalled = true
     return true
 end
@@ -2024,4 +2083,4 @@ RunService.RenderStepped:Connect(function()
     end
 end)
 
-Window:Notify("🎄🎄Nyxen Hub", "Скрипт загружен! v4.30", "success", 4)
+Window:Notify("🎄🎄Nyxen Hub", "Скрипт загружен! v5.30", "success", 4)
