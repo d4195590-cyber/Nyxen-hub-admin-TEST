@@ -1650,6 +1650,8 @@ end)
 local clickPointEnabled = false
 local clickPoint = nil
 local VIM = nil
+local clickRate = 0
+local clickTimer = 0
 
 local function getVIM()
     if VIM then return VIM end
@@ -1689,15 +1691,49 @@ HelpTab:CreateToggle("Начать кликать в точку", false, functio
             state.clickPoint = false
             return
         end
-        bind("clickPoint", RunService.Heartbeat, function()
+        clickTimer = 0
+        bind("clickPoint", RunService.Heartbeat, function(dt)
             if not state.clickPoint or not clickPoint then return end
-            pcall(function()
-                vim:SendMouseButtonEvent(clickPoint.X, clickPoint.Y, 0, true, game, 0)
-                vim:SendMouseButtonEvent(clickPoint.X, clickPoint.Y, 0, false, game, 0)
-            end)
+
+            if clickRate <= 0 then
+                -- др
+                pcall(function()
+                    vim:SendMouseButtonEvent(clickPoint.X, clickPoint.Y, 0, true, game, 0)
+                    vim:SendMouseButtonEvent(clickPoint.X, clickPoint.Y, 0, false, game, 0)
+                end)
+            else
+                -- к
+                clickTimer = clickTimer + dt
+                local interval = 1 / clickRate
+                if clickTimer >= interval then
+                    clickTimer = clickTimer - interval
+                    pcall(function()
+                        vim:SendMouseButtonEvent(clickPoint.X, clickPoint.Y, 0, true, game, 0)
+                        vim:SendMouseButtonEvent(clickPoint.X, clickPoint.Y, 0, false, game, 0)
+                    end)
+                end
+            end
         end)
     else
         unbind("clickPoint")
+    end
+end)
+
+HelpTab:CreateInput("Скорость клика/сек (0.1, 0.8,и т.д).0=кадры", function(text)
+    local n = tonumber(text)
+    if n and n >= 0 then
+        clickRate = n
+        clickTimer = 0
+        if n == 0 then
+            notify("Клик", "Режим: каждый кадр", "success")
+        elseif n < 1 then
+            local sec = 1 / n
+            notify("Клик", "1 клик каждые " .. string.format("%.1f", sec) .. " сек", "success")
+        else
+            notify("Клик", "Скорость: " .. n .. " кл/сек", "success")
+        end
+    else
+        notify("Клик", "Введи число от 0 и выше", "warn")
     end
 end)
 
